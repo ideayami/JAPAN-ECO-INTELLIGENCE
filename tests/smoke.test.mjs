@@ -104,3 +104,13 @@ test('環境データカタログの実データが入っている', () => {
   }
   assert.match(main, /renderCatalog/);
 });
+
+test('地域詳細プロファイルとCSV保存がある', () => {
+  assert.match(main, /renderRegion/);
+  assert.match(main, /詳細プロファイル/);
+  assert.match(main, /大きい順の順位/);
+  assert.match(main, /環境の良し悪しを示すものではありません/);
+  assert.match(main, /絞り込み結果をCSVで保存/);
+  assert.match(main, /japan-eco-intelligence-stats\.csv/);
+  assert.doesNotMatch(main, /36指標/);
+});
