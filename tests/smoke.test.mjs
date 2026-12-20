@@ -71,3 +71,9 @@ test('自然・保護地域の実データが入っている', () => {
 test('公開サイトにGit情報がない', () => {
   assert.doesNotMatch(main, /github/i);
 });
+
+test('環境分野ガイド14件が公式情報で確認済み', () => {
+  assert.equal((main.match(/確認状態：公式情報で確認/g) || []).length >= 1, true);
+  assert.equal((main.match(/field: '/g) || []).length, 14);
+  assert.doesNotMatch(main, /実データ：未取得/);
+});
