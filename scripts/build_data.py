@@ -7,6 +7,9 @@
 - 気象庁「地域気象観測所一覧」CSV（ZIP）: 公共データ利用規約（第1.0版）準拠。
   出典表示をサイト側で行う。
 - OpenStreetMap（Overpass API）: ODbL 1.0。© OpenStreetMap contributors を表示する。
+- e-Govデータポータル（data.go.jp）CKAN API: ポータルのメタデータはPDL1.0。
+  各データセット本体の利用条件は提供機関ごとに異なるため、リンク先確認を案内する。
+- Wikidata（SPARQL）: CC0。公式一覧ではなく、指定区分の構造化データとして表示する。
 
 数値は取得した値をそのまま使い、欠損は null とする（補完・推測はしない）。
 """
@@ -82,6 +85,27 @@ INDICATORS = {
     "0904010100000020010": ("水・生活排水", "公的統計値"),
     "0904020300000020010": ("水・生活排水", "公的統計値"),
     "0904020500000020000": ("水・生活排水", "公的統計値"),
+
+    # 2026-12-20追加（最新年2018年以降の系列のみ。古い系列は誤認防止のため不採用）
+    "0101010200000010040": ("自然・森林", "公的統計値"),  # 森林以外の草生地面積
+    "0102010000000010020": ("気象・気候", "観測値"),  # 最高気温
+    "0102010000000010030": ("気象・気候", "観測値"),  # 最低気温
+    "0102020100000010010": ("気象・気候", "観測値"),  # 快晴日数
+    "0102020100000010040": ("気象・気候", "観測値"),  # 雪日数
+    "0102020500000020010": ("気象・気候", "観測値"),  # 年平均相対湿度
+    "1405050100000010020": ("廃棄物・資源循環", "公的統計値"),  # 計画収集量
+    "1405050100000010030": ("廃棄物・資源循環", "公的統計値"),  # 直接搬入量
+    "1405050100000010040": ("廃棄物・資源循環", "公的統計値"),  # 自家処理量
+    "1405050100000010050": ("廃棄物・資源循環", "公的統計値"),  # 集団回収量
+    "1405050300000010010": ("廃棄物・資源循環", "公的統計値"),  # ごみ処理量（総量）
+    "1405050300000010040": ("廃棄物・資源循環", "公的統計値"),  # 直接資源化
+    "1405050800000010010": ("廃棄物・資源循環", "公的統計値"),  # 中間処理後再生利用量
+    "1405050900000010020": ("廃棄物・資源循環", "公的統計値"),  # 最終処分場埋立容量
+    "1405100300000020000": ("温室効果ガス・エネルギー", "算定値"),  # GHG算定排出量（率）
+    "1405030200000010010": ("水・生活排水", "公的統計値"),  # 非水洗化人口
+    "1405040300000010010": ("水・生活排水", "公的統計値"),  # し尿処理量
+    "0904010300000010010": ("水・生活排水", "公的統計値"),  # 上水道年間給水量
+    "0904020500000020010": ("水・生活排水", "公的統計値"),  # 下水道処理人口普及率
 }
 CATEGORIES = ["0101", "0102", "0403", "0903", "0904", "1405"]
 
@@ -353,6 +377,287 @@ def build_places() -> dict:
     }
 
 
+CATALOG_KEYWORDS = ["大気汚染", "水質", "温室効果ガス", "廃棄物", "生物多様性", "気候変動"]
+
+
+def build_catalog() -> dict:
+    """data.go.jp（e-Govデータポータル）の環境関連データセットのメタデータ。
+
+    タイトルにキーワードを含むもののみ。メタデータはPDL1.0だが、
+    データセット本体の利用条件は提供機関ごとに異なるため画面で明記する。
+    """
+    rows = {}
+    for keyword in CATALOG_KEYWORDS:
+        query = urllib.parse.urlencode({"q": f"title:{keyword}", "rows": 100})
+        data = json.loads(fetch(f"https://data.e-gov.go.jp/data/api/3/action/package_search?{query}"))
+        for pkg in data["result"]["results"]:
+            if pkg["id"] in rows:
+                if keyword not in rows[pkg["id"]]["keywords"]:
+                    rows[pkg["id"]]["keywords"].append(keyword)
+                continue
+            resources = pkg.get("resources") or []
+            rows[pkg["id"]] = {
+                "title": pkg.get("title") or "",
+                "organization": (pkg.get("organization") or {}).get("title") or "",
+                "keywords": [keyword],
+                "licenseId": pkg.get("license_id") or "",
+                "metadataModified": (pkg.get("metadata_modified") or "")[:10],
+                "resourceCount": len(resources),
+                "resourceFormats": sorted({(r.get("format") or "").upper() for r in resources if r.get("format")}),
+                "catalogUrl": f"https://data.e-gov.go.jp/data/dataset/{pkg.get('name') or ''}",
+                "notes": re.sub(r"\s+", " ", pkg.get("notes") or "").strip()[:300],
+            }
+        time.sleep(1.0)
+    items = sorted(rows.values(), key=lambda r: (r["organization"], r["title"]))
+    print("catalog", len(items))
+    return {
+        "meta": {
+            "source": "e-Govデータポータル（data.go.jp）カタログAPI",
+            "sourceUrl": "https://www.data.go.jp/",
+            "license": "ポータルのメタデータは公共データ利用規約（第1.0版）（PDL1.0）。各データセット本体の利用条件は提供機関ごとに異なるため、利用前にリンク先で個別確認が必要",
+            "retrievedAt": TODAY,
+            "note": "タイトルに「大気汚染」「水質」「温室効果ガス」「廃棄物」「生物多様性」「気候変動」を含むデータセットのメタデータのみ収録（重複は統合）。説明文は先頭300字まで。本サイトはデータセット本体を取り込んでいません。",
+        },
+        "datasets": items,
+    }
+
+
+PROTECTED_QUERY = """
+SELECT ?item ?itemLabel ?category ?inception ?area ?coord ?website WHERE {
+  {
+    VALUES (?cls ?category) { (wd:Q1071482 "国立公園") (wd:Q11832860 "国定公園") }
+    ?item wdt:P31/wdt:P279* ?cls.
+  } UNION {
+    VALUES (?desig ?category) { (wd:Q19683138 "ラムサール条約登録湿地") (wd:Q158454 "ユネスコエコパーク（生物圏保存地域）") }
+    ?item wdt:P1435 ?desig.
+  }
+  ?item wdt:P17 wd:Q17.
+  OPTIONAL { ?item wdt:P571 ?inception. }
+  OPTIONAL { ?item wdt:P2046 ?area. }
+  OPTIONAL { ?item wdt:P625 ?coord. }
+  OPTIONAL { ?item wdt:P856 ?website. }
+  SERVICE wikibase:label { bd:serviceParam wikibase:language "ja,en". }
+}
+ORDER BY ?category ?itemLabel
+"""
+
+
+WIKIDATA_CATEGORIES = {
+    "国立公園": "Category:日本の国立公園",
+    "国定公園": "Category:国定公園",
+    "ラムサール条約登録湿地": "Category:日本のラムサール条約登録地",
+    "ユネスコエコパーク（生物圏保存地域）": "Category:日本のエコパーク",
+}
+
+
+def _wikidata_api(params: dict) -> dict:
+    params = {**params, "format": "json"}
+    url = "https://www.wikidata.org/w/api.php?" + urllib.parse.urlencode(params)
+    return json.loads(fetch(url))
+
+
+def _entity_batches(ids):
+    for i in range(0, len(ids), 50):
+        data = _wikidata_api({
+            "action": "wbgetentities", "ids": "|".join(ids[i:i + 50]),
+            "props": "labels|claims", "languages": "ja|en",
+        })
+        yield from data.get("entities", {}).values()
+        time.sleep(0.5)
+
+
+def _claim_ids(entity: dict, prop: str) -> list:
+    out = []
+    for claim in entity.get("claims", {}).get(prop, []):
+        value = claim.get("mainsnak", {}).get("datavalue", {}).get("value", {})
+        if isinstance(value, dict) and value.get("id"):
+            out.append(value["id"])
+    return out
+
+
+def build_protected_via_api() -> list:
+    """SPARQLがレート制限中の場合の代替取得（Wikipediaカテゴリ→Wikidata項目）。
+
+    カテゴリは項目IDの特定にのみ使い、掲載データはWikidata（CC0）の登録値。
+    """
+    category_of = {}
+    for category, title in WIKIDATA_CATEGORIES.items():
+        params = {
+            "action": "query", "generator": "categorymembers", "gcmtitle": title,
+            "gcmtype": "page", "gcmlimit": "500", "prop": "pageprops",
+            "ppprop": "wikibase_item",
+        }
+        url = "https://ja.wikipedia.org/w/api.php?" + urllib.parse.urlencode({**params, "format": "json"})
+        data = json.loads(fetch(url))
+        for page in (data.get("query", {}).get("pages", {}) or {}).values():
+            qid = (page.get("pageprops") or {}).get("wikibase_item")
+            if qid:
+                category_of.setdefault(qid, []).append(category)
+        time.sleep(0.5)
+
+    entities = {e["id"]: e for e in _entity_batches(sorted(category_of))}
+    # 所在地（P131）の都道府県名を解決する（市区町村の場合は1段たどる）
+    located_ids = sorted({pid for e in entities.values() for pid in _claim_ids(e, "P131")})
+    located = {e["id"]: e for e in _entity_batches(located_ids)}
+    parent_ids = sorted({pid for e in located.values() for pid in _claim_ids(e, "P131")} - set(located))
+    located.update({e["id"]: e for e in _entity_batches(parent_ids)})
+
+    def label(entity):
+        labels = entity.get("labels", {})
+        return (labels.get("ja") or labels.get("en") or {}).get("value", "")
+
+    def prefectures(entity):
+        names = []
+        for pid in _claim_ids(entity, "P131"):
+            node = located.get(pid)
+            if not node:
+                continue
+            name = label(node)
+            if name.endswith(("都", "道", "府", "県")):
+                names.append(name)
+            else:
+                for parent_id in _claim_ids(node, "P131"):
+                    parent = located.get(parent_id)
+                    parent_name = label(parent) if parent else ""
+                    if parent_name.endswith(("都", "道", "府", "県")):
+                        names.append(parent_name)
+        return "・".join(sorted(set(names)))
+
+    items = []
+    for qid, categories in category_of.items():
+        entity = entities.get(qid)
+        if not entity or "Q17" not in _claim_ids(entity, "P17"):
+            continue
+        claims = entity.get("claims", {})
+
+        def first_value(prop):
+            for claim in claims.get(prop, []):
+                value = claim.get("mainsnak", {}).get("datavalue", {}).get("value")
+                if value is not None:
+                    return value
+            return None
+
+        inception = first_value("P571") or {}
+        area = first_value("P2046") or {}
+        coord = first_value("P625") or {}
+        website = first_value("P856") or ""
+        for category in categories:
+            items.append({
+                "qid": qid,
+                "name": label(entity),
+                "category": category,
+                "prefectures": prefectures(entity),
+                "inception": str(inception.get("time", ""))[1:11],
+                "areaKm2": num(str(area.get("amount", "")).lstrip("+")),
+                "lat": round(coord["latitude"], 5) if coord.get("latitude") is not None else None,
+                "lon": round(coord["longitude"], 5) if coord.get("longitude") is not None else None,
+                "website": website if isinstance(website, str) else "",
+            })
+    items.sort(key=lambda i: (i["category"], i["name"]))
+    return [i for i in items if i["name"]]
+
+
+def build_protected() -> dict:
+    """Wikidata（CC0）の日本の国立公園・国定公園・ラムサール湿地・エコパーク。
+
+    公式一覧ではなく構造化データの登録分。希少種の生息地情報は含めない。
+    面積はWikidata登録値（km²）で、公式値と異なる場合がある旨を画面に明記する。
+    """
+    query = urllib.parse.urlencode({"query": PROTECTED_QUERY, "format": "json"})
+    req = urllib.request.Request(
+        f"https://query.wikidata.org/sparql?{query}",
+        headers={**UA, "Accept": "application/sparql-results+json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=120) as res:
+            data = json.loads(res.read())
+    except Exception as error:  # レート制限（429）等では公式API経由で取得する
+        print("protected sparql fallback", error)
+        items = build_protected_via_api()
+        print("protected", len(items))
+        return {
+            "meta": {
+                "source": "Wikidata（公式API経由で取得）",
+                "sourceUrl": "https://www.wikidata.org/",
+                "license": "CC0 1.0（パブリックドメイン）",
+                "retrievedAt": TODAY,
+                "note": "日本の国立公園・国定公園・ラムサール条約登録湿地・ユネスコエコパークとしてWikidataに登録されている分のみで、公式一覧ではありません。面積・指定日・所在地は登録値で、公式発表と異なる場合があります。公式の指定状況は環境省の公式ページでご確認ください。希少種の詳細な生息地点は掲載していません。",
+            },
+            "areas": items,
+        }
+    items = []
+    seen = set()
+    for binding in data["results"]["bindings"]:
+        def val(key):
+            return binding.get(key, {}).get("value", "")
+        qid = val("item").rsplit("/", 1)[-1]
+        category = val("category")
+        if (qid, category) in seen:
+            continue
+        seen.add((qid, category))
+        coord = val("coord")
+        match = re.fullmatch(r"Point\((-?[\d.]+) (-?[\d.]+)\)", coord)
+        items.append({
+            "qid": qid,
+            "name": val("itemLabel"),
+            "category": category,
+            "prefectures": "",
+            "inception": val("inception")[:10],
+            "areaKm2": num(val("area")),
+            "lat": round(float(match.group(2)), 5) if match else None,
+            "lon": round(float(match.group(1)), 5) if match else None,
+            "website": val("website"),
+        })
+    items = [i for i in items if i["name"] and not re.fullmatch(r"Q\d+", i["name"])]
+    # 都道府県は公式APIで所在地（P131）をたどって補完する（SPARQLの経路探索は重いため）
+    try:
+        entities = {e["id"]: e for e in _entity_batches(sorted({i["qid"] for i in items}))}
+        located_ids = sorted({pid for e in entities.values() for pid in _claim_ids(e, "P131")})
+        located = {e["id"]: e for e in _entity_batches(located_ids)}
+        parent_ids = sorted({pid for e in located.values() for pid in _claim_ids(e, "P131")} - set(located))
+        located.update({e["id"]: e for e in _entity_batches(parent_ids)})
+        grand_ids = sorted({pid for e in located.values() for pid in _claim_ids(e, "P131")} - set(located))
+        located.update({e["id"]: e for e in _entity_batches(grand_ids)})
+
+        def pref_names(entity):
+            names, seen_ids, frontier = [], set(), _claim_ids(entity, "P131")
+            for _ in range(4):
+                nxt = []
+                for pid in frontier:
+                    if pid in seen_ids:
+                        continue
+                    seen_ids.add(pid)
+                    node = located.get(pid)
+                    if not node:
+                        continue
+                    labels = node.get("labels", {})
+                    name = (labels.get("ja") or labels.get("en") or {}).get("value", "")
+                    if name.endswith(("都", "道", "府", "県")):
+                        names.append(name)
+                    else:
+                        nxt.extend(_claim_ids(node, "P131"))
+                frontier = nxt
+            return "・".join(sorted(set(names)))
+
+        for item in items:
+            entity = entities.get(item["qid"])
+            if entity:
+                item["prefectures"] = pref_names(entity)
+    except Exception as error:
+        print("protected prefecture enrich skipped", error)
+    print("protected", len(items))
+    return {
+        "meta": {
+            "source": "Wikidata（SPARQL Query Service）",
+            "sourceUrl": "https://www.wikidata.org/",
+            "license": "CC0 1.0（パブリックドメイン）",
+            "retrievedAt": TODAY,
+            "note": "日本の国立公園・国定公園・ラムサール条約登録湿地・ユネスコエコパークとしてWikidataに登録されている分のみで、公式一覧ではありません。面積・指定日・所在地は登録値で、公式発表と異なる場合があります。公式の指定状況は環境省の公式ページでご確認ください。希少種の詳細な生息地点は掲載していません。",
+        },
+        "areas": items,
+    }
+
+
 def write_json(filename: str, data: dict) -> None:
     path = OUT / filename
     path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
@@ -376,17 +681,25 @@ def write_chunked(prefix: str, data: dict, key: str, chunk_size: int) -> list:
 
 
 def main() -> None:
+    import sys
+    only = set(sys.argv[1].split(",")) if len(sys.argv) > 1 else {"stats", "stations", "places", "catalog", "protected"}
     OUT.mkdir(parents=True, exist_ok=True)
-    stats_files = write_chunked("stats", build_stats(), "indicators", 12)
-    stations_files = write_chunked("stations", build_stations(), "stations", 450)
-    write_json("places.json", build_places())
-    write_json("index.json", {
-        "retrievedAt": TODAY,
-        "stats": stats_files,
-        "stations": stations_files,
-        "places": "places.json",
-    })
-
+    index_path = OUT / "index.json"
+    index = json.loads(index_path.read_text(encoding="utf-8")) if index_path.exists() else {}
+    if "stats" in only:
+        index["stats"] = write_chunked("stats", build_stats(), "indicators", 12)
+    if "stations" in only:
+        index["stations"] = write_chunked("stations", build_stations(), "stations", 450)
+    if "places" in only:
+        write_json("places.json", build_places())
+        index["places"] = "places.json"
+    if "catalog" in only:
+        index["catalog"] = write_chunked("catalog", build_catalog(), "datasets", 80)
+    if "protected" in only:
+        write_json("protected.json", build_protected())
+        index["protected"] = "protected.json"
+    index["retrievedAt"] = TODAY
+    write_json("index.json", index)
 
 if __name__ == "__main__":
     import urllib.parse

@@ -54,6 +54,10 @@ type StationRow = [string, string, string, string, string, string, string, numbe
 interface StationsData { meta: SourceMeta; columns: string[]; stations: StationRow[] }
 type PlaceRow = [string, string, number, number, string, number, string, string, string];
 interface PlacesData { meta: SourceMeta; columns: string[]; places: PlaceRow[] }
+interface ProtectedArea { qid: string; name: string; category: string; prefectures: string; inception: string; areaKm2: number | null; lat: number | null; lon: number | null; website: string }
+interface ProtectedData { meta: SourceMeta; areas: ProtectedArea[] }
+interface CatalogDataset { title: string; organization: string; keywords: string[]; licenseId: string; metadataModified: string; resourceCount: number; resourceFormats: string[]; catalogUrl: string; notes: string }
+interface CatalogData { meta: SourceMeta; datasets: CatalogDataset[] }
 interface Bookmark { title: string; field: string; note: string }
 
 const STATION_TYPES: Record<string, { label: string; elements: string }> = {
@@ -72,7 +76,7 @@ function loadData<T>(name: string): Promise<T> {
   }
   return cache.get(name) as Promise<T>;
 }
-interface DataIndex { retrievedAt: string; stats: string[]; stations: string[]; places: string }
+interface DataIndex { retrievedAt: string; stats: string[]; stations: string[]; places: string; catalog?: string[]; protected?: string }
 const loadIndex = () => loadData<DataIndex>('index.json');
 async function loadStats(): Promise<StatsData> {
   const index = await loadIndex();
@@ -91,6 +95,18 @@ async function loadStations(): Promise<StationsData> {
 async function loadPlaces(): Promise<PlacesData> {
   const index = await loadIndex();
   return loadData<PlacesData>(index.places);
+}
+async function loadProtected(): Promise<ProtectedData> {
+  const index = await loadIndex();
+  if (!index.protected) throw new Error('保護地域区分データがありません');
+  return loadData<ProtectedData>(index.protected);
+}
+async function loadCatalog(): Promise<CatalogData> {
+  const index = await loadIndex();
+  const chunks = await Promise.all((index.catalog ?? []).map((name) => loadData<CatalogData>(name)));
+  const first = chunks[0];
+  if (!first) throw new Error('データカタログがありません');
+  return { meta: first.meta, datasets: chunks.flatMap((c) => c.datasets) };
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] {
@@ -123,6 +139,8 @@ app.innerHTML = `
         <a href="#/stats">環境統計</a>
         <a href="#/stations">気象観測所</a>
         <a href="#/places">自然・保護地域</a>
+        <a href="#/protected">保護地域区分</a>
+        <a href="#/catalog">環境データカタログ</a>
         <a href="#/fields">環境分野</a>
         <a href="#/regions">地域別</a>
         <a href="#/bookmarks">ブックマーク</a>
@@ -135,7 +153,7 @@ app.innerHTML = `
   <footer class="site-footer">
     <p>JAPAN ECO INTELLIGENCE — 全国環境・気候変動・自然資源情報ネットワーク</p>
     <p>開発・運用は完全無料です。実測値・算定値・推計値を区別し、出典・取得日・対象期間・利用条件を表示します。予測値は掲載していません。</p>
-    <p>出典：統計ダッシュボード（総務省統計局）のデータを加工して作成／気象庁ホームページ「地域気象観測所一覧」を加工して作成／© OpenStreetMap contributors（ODbL 1.0）</p>
+    <p>出典：統計ダッシュボード（総務省統計局）のデータを加工して作成／気象庁ホームページ「地域気象観測所一覧」を加工して作成／© OpenStreetMap contributors（ODbL 1.0）／Wikidata（CC0）／e-Govデータポータル（data.go.jp）のメタデータを加工して作成</p>
   </footer>`;
 const rootElement = app.querySelector<HTMLElement>('#page-root');
 if (!rootElement) throw new Error('#page-root が見つかりません');
@@ -206,7 +224,7 @@ async function renderHome(): Promise<void> {
   page.append(el('h1', '', '日本の環境を、データで理解し、未来につなぐ'), notice());
   loading(page);
   try {
-    const [stats, stations, places] = await Promise.all([loadStats(), loadStations(), loadPlaces()]);
+    const [stats, stations, places, protectedAreas, catalog] = await Promise.all([loadStats(), loadStations(), loadPlaces(), loadProtected(), loadCatalog()]);
     const latestRecords = stats.indicators.reduce((sum, ind) => sum + ind.values.filter(Boolean).length, 0);
     const historyPoints = stats.indicators.reduce(
       (sum, ind) => sum + ind.values.reduce((s, v) => s + (v ? v[2].length : 0), 0), 0);
@@ -215,6 +233,8 @@ async function renderHome(): Promise<void> {
       statCard(`${stats.indicators.length}指標`, `都道府県別環境統計（最新値${latestRecords.toLocaleString('ja-JP')}件・推移${historyPoints.toLocaleString('ja-JP')}時点）`),
       statCard(`${stations.stations.length.toLocaleString('ja-JP')}地点`, `気象庁アメダス等の観測所（適用日：${stations.meta.appliedAt ?? '未確認'}）`),
       statCard(`${places.places.length.toLocaleString('ja-JP')}件`, '自然公園・保護地域・観測施設（OpenStreetMap登録分）'),
+      statCard(`${protectedAreas.areas.length.toLocaleString('ja-JP')}件`, '国立公園・国定公園・ラムサール湿地等（Wikidata登録分）'),
+      statCard(`${catalog.datasets.length.toLocaleString('ja-JP')}件`, '環境関連オープンデータのカタログ（data.go.jpメタデータ）'),
     );
     page.append(grid);
 
@@ -243,9 +263,11 @@ async function renderHome(): Promise<void> {
 
     const navGrid = el('div', 'card-grid');
     const cards: Array<[string, string, string]> = [
-      ['環境統計を探す', '36指標×47都道府県の最新値と推移を検索・絞り込み・並び替え', '#/stats'],
+      ['環境統計を探す', `${stats.indicators.length}指標×47都道府県の最新値と推移を検索・絞り込み・並び替え`, '#/stats'],
       ['気象観測所を探す', '全国の観測所を都道府県・種類・名称で検索', '#/stations'],
       ['自然・保護地域を探す', '自然公園・保護地域・観測施設の一覧（登録分）', '#/places'],
+      ['保護地域区分を探す', '国立公園・国定公園・ラムサール条約登録湿地・ユネスコエコパークの一覧（登録分）', '#/protected'],
+      ['環境データカタログ', '大気・水質・廃棄物・生物多様性などの公式オープンデータへの案内', '#/catalog'],
       ['地域別プロファイル', '都道府県ごとの主要指標と観測所数', '#/regions'],
       ['環境分野ガイド', '14分野の概要と公式情報で確認した内容・出典', '#/fields'],
       ['全国環境検索', '指標・観測所・保護地域を横断検索', '#/search'],
@@ -567,12 +589,166 @@ async function renderPlaces(params: URLSearchParams): Promise<void> {
   }
 }
 
+async function renderProtected(params: URLSearchParams): Promise<void> {
+  const page = el('section', '');
+  page.append(el('h1', '', '保護地域区分（国立公園・国定公園・ラムサール湿地等）'), notice());
+  loading(page);
+  try {
+    const data = await loadProtected();
+    const categories = [...new Set(data.areas.map((a) => a.category))];
+    const controls = el('div', 'controls');
+    const keyword = el('input', 'input');
+    keyword.placeholder = '名称・都道府県で検索';
+    keyword.setAttribute('aria-label', '名称で検索');
+    keyword.value = params.get('q') ?? '';
+    const categorySelect = el('select', 'input');
+    categorySelect.setAttribute('aria-label', '区分で絞り込み');
+    categorySelect.append(new Option('すべての区分', ''));
+    for (const category of categories) {
+      const count = data.areas.filter((a) => a.category === category).length;
+      categorySelect.append(new Option(`${category}（${count}件）`, category));
+    }
+    const prefSelect = el('select', 'input');
+    prefSelect.setAttribute('aria-label', '都道府県で絞り込み');
+    prefSelect.append(new Option('すべての都道府県', ''));
+    for (const pref of PREFECTURES) prefSelect.append(new Option(pref, pref));
+    controls.append(keyword, categorySelect, prefSelect);
+
+    const count = el('p', 'meta');
+    const { wrap, tbody } = tableWrap(['名称', '区分', '都道府県', '指定日（登録値）', '面積（登録値）', '座標', '詳細']);
+    const more = el('button', 'button secondary', 'さらに表示');
+    more.type = 'button';
+    let shown = PAGE_SIZE;
+    const draw = () => {
+      const q = keyword.value.trim();
+      const rows = data.areas.filter((a) => {
+        if (categorySelect.value && a.category !== categorySelect.value) return false;
+        if (prefSelect.value && !a.prefectures.split('・').includes(prefSelect.value)) return false;
+        if (q && !`${a.name} ${a.prefectures}`.includes(q)) return false;
+        return true;
+      });
+      count.textContent = `該当 ${rows.length.toLocaleString('ja-JP')}件（${Math.min(shown, rows.length).toLocaleString('ja-JP')}件を表示）`;
+      tbody.replaceChildren();
+      for (const a of rows.slice(0, shown)) {
+        const row = el('tr');
+        const detail = el('td');
+        detail.append(externalLink(`https://www.wikidata.org/wiki/${a.qid}`, '登録内容', 'inline-link'));
+        if (a.website) detail.append(document.createTextNode('／'), externalLink(a.website, '公式サイト', 'inline-link'));
+        row.append(
+          el('td', '', a.name),
+          el('td', '', a.category),
+          el('td', '', a.prefectures || '未登録'),
+          el('td', '', a.inception || '未登録'),
+          el('td', 'num', a.areaKm2 === null ? '未登録' : `${fmt(a.areaKm2)} km²`),
+          el('td', '', a.lat === null || a.lon === null ? '未登録' : `${a.lat.toFixed(4)}, ${a.lon.toFixed(4)}`),
+          detail,
+        );
+        tbody.append(row);
+      }
+      if (!rows.length) {
+        const row = el('tr');
+        const cell = el('td', '', '該当する登録がありません。');
+        cell.colSpan = 7;
+        row.append(cell);
+        tbody.append(row);
+      }
+      more.style.display = rows.length > shown ? '' : 'none';
+    };
+    for (const control of [keyword, categorySelect, prefSelect]) {
+      control.addEventListener('input', () => { shown = PAGE_SIZE; draw(); });
+    }
+    more.addEventListener('click', () => { shown += PAGE_SIZE; draw(); });
+    draw();
+    page.append(
+      el('p', 'notice card', 'Wikidataに登録されている分のみで、公式一覧ではありません。面積・指定日・都道府県は登録値で、公式発表と異なる場合があります。未登録の項目は補わず「未登録」と表示します。公式の指定状況は環境省の公式ページでご確認ください。'),
+      controls, count, wrap, more,
+      sourceLine(data.meta),
+      el('p', 'meta', data.meta.note),
+    );
+    root.replaceChildren(page);
+  } catch (error) {
+    loadError(page, error);
+  }
+}
+
+async function renderCatalog(params: URLSearchParams): Promise<void> {
+  const page = el('section', '');
+  page.append(el('h1', '', '環境データカタログ（公式オープンデータ案内）'), notice());
+  loading(page);
+  try {
+    const data = await loadCatalog();
+    const keywords = [...new Set(data.datasets.flatMap((d) => d.keywords))];
+    const organizations = [...new Set(data.datasets.map((d) => d.organization).filter(Boolean))].sort();
+    const controls = el('div', 'controls');
+    const keyword = el('input', 'input');
+    keyword.placeholder = 'データセット名・提供機関で検索';
+    keyword.setAttribute('aria-label', 'データセット名で検索');
+    keyword.value = params.get('q') ?? '';
+    const keywordSelect = el('select', 'input');
+    keywordSelect.setAttribute('aria-label', 'テーマで絞り込み');
+    keywordSelect.append(new Option('すべてのテーマ', ''));
+    for (const k of keywords) {
+      const count = data.datasets.filter((d) => d.keywords.includes(k)).length;
+      keywordSelect.append(new Option(`${k}（${count}件）`, k));
+    }
+    const orgSelect = el('select', 'input');
+    orgSelect.setAttribute('aria-label', '提供機関で絞り込み');
+    orgSelect.append(new Option('すべての提供機関', ''));
+    for (const org of organizations) orgSelect.append(new Option(org, org));
+    controls.append(keyword, keywordSelect, orgSelect);
+
+    const count = el('p', 'meta');
+    const list = el('div', 'card-grid');
+    const more = el('button', 'button secondary', 'さらに表示');
+    more.type = 'button';
+    let shown = 50;
+    const draw = () => {
+      const q = keyword.value.trim();
+      const rows = data.datasets.filter((d) => {
+        if (keywordSelect.value && !d.keywords.includes(keywordSelect.value)) return false;
+        if (orgSelect.value && d.organization !== orgSelect.value) return false;
+        if (q && !`${d.title} ${d.organization}`.includes(q)) return false;
+        return true;
+      });
+      count.textContent = `該当 ${rows.length.toLocaleString('ja-JP')}件（${Math.min(shown, rows.length).toLocaleString('ja-JP')}件を表示）`;
+      list.replaceChildren();
+      for (const d of rows.slice(0, shown)) {
+        const card = el('article', 'card');
+        card.append(
+          el('h3', '', d.title),
+          el('p', 'meta', `提供機関：${d.organization || '未登録'}／テーマ：${d.keywords.join('・')}／メタデータ更新日：${d.metadataModified || '未登録'}`),
+          el('p', 'meta', `リソース：${d.resourceCount}件${d.resourceFormats.length ? `（${d.resourceFormats.join('・')}）` : ''}／ライセンス表示：${d.licenseId || 'ポータル上に表示なし（リンク先で要確認）'}`),
+        );
+        if (d.notes) card.append(el('p', '', d.notes));
+        card.append(externalLink(d.catalogUrl, 'カタログで開く'));
+        list.append(card);
+      }
+      if (!rows.length) list.append(el('p', '', '該当するデータセットがありません。'));
+      more.style.display = rows.length > shown ? '' : 'none';
+    };
+    for (const control of [keyword, keywordSelect, orgSelect]) {
+      control.addEventListener('input', () => { shown = 50; draw(); });
+    }
+    more.addEventListener('click', () => { shown += 50; draw(); });
+    draw();
+    page.append(
+      el('p', 'notice card', 'e-Govデータポータル（data.go.jp）で、タイトルに「大気汚染」「水質」「温室効果ガス」「廃棄物」「生物多様性」「気候変動」を含むデータセットのメタデータ一覧です。データセット本体は取り込んでおらず、利用条件は提供機関ごとに異なるため、利用前にリンク先で必ず確認してください。'),
+      controls, count, list, more,
+      sourceLine(data.meta),
+      el('p', 'meta', data.meta.note),
+    );
+    root.replaceChildren(page);
+  } catch (error) {
+    loadError(page, error);
+  }
+}
+
 async function renderSearch(): Promise<void> {
   const page = el('section', '');
   page.append(el('h1', '', '全国環境情報検索'), notice());
   loading(page);
   try {
-    const [stats, stations, places] = await Promise.all([loadStats(), loadStations(), loadPlaces()]);
+    const [stats, stations, places, protectedAreas, catalog] = await Promise.all([loadStats(), loadStations(), loadPlaces(), loadProtected(), loadCatalog()]);
     const search = el('input', 'input');
     search.placeholder = 'キーワードで横断検索（例：森林、リサイクル、札幌、湿原）';
     search.setAttribute('aria-label', 'キーワードで横断検索');
@@ -582,7 +758,7 @@ async function renderSearch(): Promise<void> {
       results.replaceChildren();
       if (!q) {
         results.append(el('p', 'meta',
-          `環境統計${stats.indicators.length}指標（都道府県別最新値${stats.indicators.reduce((s, i) => s + i.values.filter(Boolean).length, 0).toLocaleString('ja-JP')}件）・気象観測所${stations.stations.length.toLocaleString('ja-JP')}地点・自然/保護地域等${places.places.length.toLocaleString('ja-JP')}件から検索できます。`));
+          `環境統計${stats.indicators.length}指標（都道府県別最新値${stats.indicators.reduce((s, i) => s + i.values.filter(Boolean).length, 0).toLocaleString('ja-JP')}件）・気象観測所${stations.stations.length.toLocaleString('ja-JP')}地点・自然/保護地域等${places.places.length.toLocaleString('ja-JP')}件・保護地域区分${protectedAreas.areas.length.toLocaleString('ja-JP')}件・環境データカタログ${catalog.datasets.length.toLocaleString('ja-JP')}件から検索できます。`));
         return;
       }
       const matchedIndicators = stats.indicators.filter((i) => `${i.name} ${i.field} ${i.statName}`.includes(q));
@@ -621,6 +797,26 @@ async function renderSearch(): Promise<void> {
         const link = el('a', 'inline-link', place[0]);
         link.href = `#/places?q=${encodeURIComponent(place[0])}`;
         p.append(link, document.createTextNode(`（${place[1]}）`));
+        results.append(p);
+      }
+      const matchedAreas = protectedAreas.areas.filter((a) => `${a.name} ${a.category} ${a.prefectures}`.includes(q));
+      results.append(el('h2', '', `保護地域区分（${matchedAreas.length}件）`));
+      if (!matchedAreas.length) results.append(el('p', '', '該当なし'));
+      for (const area of matchedAreas.slice(0, 20)) {
+        const p = el('p', '');
+        const link = el('a', 'inline-link', area.name);
+        link.href = `#/protected?q=${encodeURIComponent(area.name)}`;
+        p.append(link, document.createTextNode(`（${area.category}${area.prefectures ? `／${area.prefectures}` : ''}）`));
+        results.append(p);
+      }
+      const matchedDatasets = catalog.datasets.filter((d) => `${d.title} ${d.organization} ${d.keywords.join(' ')}`.includes(q));
+      results.append(el('h2', '', `環境データカタログ（${matchedDatasets.length}件）`));
+      if (!matchedDatasets.length) results.append(el('p', '', '該当なし'));
+      for (const dataset of matchedDatasets.slice(0, 20)) {
+        const p = el('p', '');
+        const link = el('a', 'inline-link', dataset.title);
+        link.href = `#/catalog?q=${encodeURIComponent(dataset.title)}`;
+        p.append(link, document.createTextNode(`（${dataset.organization}）`));
         results.append(p);
       }
     };
@@ -780,7 +976,7 @@ async function renderSources(): Promise<void> {
   page.append(el('h1', '', 'データソース・更新状況'), notice());
   loading(page);
   try {
-    const [stats, stations, places] = await Promise.all([loadStats(), loadStations(), loadPlaces()]);
+    const [stats, stations, places, protectedAreas, catalog] = await Promise.all([loadStats(), loadStations(), loadPlaces(), loadProtected(), loadCatalog()]);
     const years = stats.indicators.map((i) => i.latestYear);
     const grid = el('div', 'card-grid');
     const cards: Array<{ title: string; body: string[]; url: string }> = [
@@ -822,11 +1018,22 @@ async function renderSources(): Promise<void> {
         url: 'https://www.env.go.jp/',
       },
       {
-        title: 'data.go.jp / e-Stat — 公式リンクのみ',
+        title: 'Wikidata — 保護地域区分を取り込み済み（登録分のみ）',
         body: [
-          '個別データセットは利用条件（ライセンス）がデータセットごとに異なるため、確認できたものから順に取り込みます。現時点では公式ページへのリンクのみです。',
+          `国立公園・国定公園・ラムサール条約登録湿地・ユネスコエコパーク${protectedAreas.areas.length.toLocaleString('ja-JP')}件（名称・区分・都道府県・指定日・面積・座標）。公式一覧ではなく登録分のみです。`,
+          `取得日：${protectedAreas.meta.retrievedAt}／利用条件：${protectedAreas.meta.license}`,
+          protectedAreas.meta.note,
         ],
-        url: 'https://www.data.go.jp/',
+        url: protectedAreas.meta.sourceUrl,
+      },
+      {
+        title: 'e-Govデータポータル（data.go.jp）— 環境データカタログを取り込み済み',
+        body: [
+          `大気汚染・水質・温室効果ガス・廃棄物・生物多様性・気候変動に関するデータセットのメタデータ${catalog.datasets.length.toLocaleString('ja-JP')}件。データセット本体は取り込んでいません。`,
+          `取得日：${catalog.meta.retrievedAt}／利用条件：${catalog.meta.license}`,
+          catalog.meta.note,
+        ],
+        url: catalog.meta.sourceUrl,
       },
     ];
     for (const item of cards) {
@@ -866,6 +1073,8 @@ function route(): void {
   else if (path.startsWith('#/stats')) void renderStats(params);
   else if (path.startsWith('#/stations')) void renderStations(params);
   else if (path.startsWith('#/places')) void renderPlaces(params);
+  else if (path.startsWith('#/protected')) void renderProtected(params);
+  else if (path.startsWith('#/catalog')) void renderCatalog(params);
   else if (path.startsWith('#/fields')) void renderFields();
   else if (path.startsWith('#/bookmarks')) renderBookmarks();
   else if (path.startsWith('#/regions')) void renderRegions();

@@ -10,6 +10,8 @@ const stats = { meta: statsChunks[0].meta, prefectures: statsChunks[0].prefectur
 const stationsChunks = index.stations.map(readData);
 const stations = { meta: stationsChunks[0].meta, stations: stationsChunks.flatMap((c) => c.stations) };
 const places = readData(index.places);
+const protectedAreas = readData(index.protected);
+const catalog = { meta: readData(index.catalog[0]).meta, datasets: index.catalog.flatMap((name) => readData(name).datasets) };
 
 test('実測・算定・推計と未公表の表示がある', () => {
   assert.match(main, /実測値/);
@@ -29,7 +31,7 @@ test('出典と利用条件の表示がある', () => {
 });
 
 test('環境統計の実データが入っている', () => {
-  assert.ok(stats.indicators.length >= 30, `指標数 ${stats.indicators.length}`);
+  assert.ok(stats.indicators.length >= 55, `指標数 ${stats.indicators.length}`);
   assert.equal(stats.prefectures.length, 47);
   let records = 0;
   for (const indicator of stats.indicators) {
@@ -44,7 +46,7 @@ test('環境統計の実データが入っている', () => {
       assert.ok(value[2].length >= 1, indicator.name);
     }
   }
-  assert.ok(records >= 1500, `最新値レコード ${records}`);
+  assert.ok(records >= 2500, `最新値レコード ${records}`);
 });
 
 test('気象観測所の実データが入っている', () => {
@@ -76,4 +78,29 @@ test('環境分野ガイド14件が公式情報で確認済み', () => {
   assert.equal((main.match(/確認状態：公式情報で確認/g) || []).length >= 1, true);
   assert.equal((main.match(/field: '/g) || []).length, 14);
   assert.doesNotMatch(main, /実データ：未取得/);
+});
+
+test('保護地域区分の実データが入っている', () => {
+  assert.ok(protectedAreas.areas.length >= 100, `件数 ${protectedAreas.areas.length}`);
+  assert.match(protectedAreas.meta.license, /CC0/);
+  const categories = new Set(protectedAreas.areas.map((a) => a.category));
+  assert.ok(categories.has('国立公園'));
+  for (const area of protectedAreas.areas) {
+    assert.ok(area.name, '名称');
+    assert.ok(area.category, '区分');
+    if (area.lat !== null) assert.ok(area.lat > 20 && area.lat < 46, `緯度 ${area.lat}`);
+    if (area.lon !== null) assert.ok(area.lon > 122 && area.lon < 154, `経度 ${area.lon}`);
+  }
+  assert.match(main, /renderProtected/);
+});
+
+test('環境データカタログの実データが入っている', () => {
+  assert.ok(catalog.datasets.length >= 200, `件数 ${catalog.datasets.length}`);
+  assert.match(catalog.meta.license, /PDL1\.0/);
+  for (const dataset of catalog.datasets) {
+    assert.ok(dataset.title, 'タイトル');
+    assert.match(dataset.catalogUrl, /^https:\/\/data\.e-gov\.go\.jp\//);
+    assert.ok(dataset.keywords.length >= 1, dataset.title);
+  }
+  assert.match(main, /renderCatalog/);
 });
