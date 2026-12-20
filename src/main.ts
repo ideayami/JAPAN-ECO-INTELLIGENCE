@@ -7,6 +7,25 @@ const PREFECTURES = ['北海道','青森県','岩手県','宮城県','秋田県'
 const FIELDS = ['気候変動','温室効果ガス・脱炭素','大気環境','河川・湖沼・海洋','水質','森林・緑地','生物多様性','自然公園・保護区域','土壌環境','廃棄物・資源循環','環境政策・補助金','企業環境情報','環境研究・イベント','環境活動・ボランティア'];
 const PAGE_SIZE = 100;
 
+// 2026-12-20に各公式ページで確認した分野ガイド。確認できた内容だけを書き、数値には対象年・時点を付ける。
+interface FieldGuide { field: string; overview: string; confirmed: string; sourceName: string; sourceUrl: string }
+const FIELD_GUIDES: FieldGuide[] = [
+  { field: '気候変動', overview: '地球温暖化対策計画に基づく排出削減と、観測・科学的知見の充実を扱う分野です。', confirmed: '環境白書で、温室効果ガスを2013年度比で2030年度46％、2035年度60％、2040年度73％削減する目標と、2050年ネット・ゼロを目指す方針を確認。本サイトでは年平均気温・降水量などの気象統計（2024年）を掲載しています。', sourceName: '環境省 環境・循環型社会・生物多様性白書「地球温暖化対策」', sourceUrl: 'https://www.env.go.jp/policy/hakusyo/r08/html/hj26030101.html' },
+  { field: '温室効果ガス・脱炭素', overview: '国全体の排出量・吸収量の算定と、事業者の排出量の算定・報告・公表を扱う分野です。', confirmed: '環境省が我が国の温室効果ガス排出量及び吸収量を毎年公表し、最新は2024年度分（2026年4月発表）であること、多量排出事業者には算定・国への報告が義務付けられ国が集計・公表する制度があることを確認。本サイトでは都道府県別算定排出量（2022年度）を掲載しています。', sourceName: '環境省「温室効果ガス排出量及び吸収量算定結果」', sourceUrl: 'https://www.env.go.jp/earth/ondanka/ghg-mrv/emissions/index.html' },
+  { field: '大気環境', overview: '大気汚染防止法に基づく常時監視と、光化学オキシダント注意報等の発令状況を扱う分野です。', confirmed: '環境省の大気汚染物質広域監視システム（そらまめくん）が、地方公共団体の常時監視測定局の1時間ごとの速報値（PM2.5・二酸化窒素・光化学オキシダント等）を公開していることを確認。本サイトでは公害苦情件数・ばい煙発生施設数などの統計を掲載しています。健康影響は本サイトでは診断・断定しません。', sourceName: '環境省 大気汚染物質広域監視システム（そらまめくん）', sourceUrl: 'https://soramame.env.go.jp/preview/table/21201030/7day/PM25/-' },
+  { field: '河川・湖沼・海洋', overview: '河川・湖沼・海域の水質調査と水環境の現況を扱う分野です。', confirmed: '国土交通省が全国109の一級水系で約1,000地点の水質調査（原則月1回）を実施し、観測データを水文水質データベースで公開していること、水質自動監視装置のリアルタイムデータ（水温・pH・DO等）も提供されていることを確認。本サイトでは主要湖沼面積などの統計を掲載しています。', sourceName: '国土交通省 川の防災情報「水質」', sourceUrl: 'https://city.river.go.jp/kawabou/reference/index11.html' },
+  { field: '水質', overview: '公共用水域と地下水の水質測定結果、環境基準の達成状況を扱う分野です。', confirmed: '環境省の令和6年度測定結果で、健康項目27項目の環境基準達成率は99.1％、河川のBOD達成率は93.9％、湖沼のCOD達成率は50.8％と公表されていることを確認（2026年3月27日発表）。本サイトでは水質汚濁防止法上の特定事業場数などの統計を掲載しています。', sourceName: '環境省「令和6年度公共用水域水質測定結果及び地下水質測定結果について」', sourceUrl: 'https://www.env.go.jp/press/press_03588.html' },
+  { field: '森林・緑地', overview: '森林面積・蓄積、人工林と天然林、水源涵養や炭素吸収などの多面的機能を扱う分野です。', confirmed: '林野庁の資料で、森林面積は2022年3月末現在2,502万haで国土面積の約3分の2、人工林は約4割の1,009万ha、森林蓄積は約56億m³とされていることを確認。本サイトでは都道府県別森林面積・森林面積割合（2019年）を掲載しています。', sourceName: '林野庁 森林・林業白書「森林の適正な整備・保全の推進」', sourceUrl: 'https://www.rinya.maff.go.jp/j/kikaku/hakusyo/r5hakusyo_h/all/chap1_1_1.html' },
+  { field: '生物多様性', overview: '生態系・種・遺伝子の多様性の保全と、自然を回復軌道に乗せる取組を扱う分野です。', confirmed: '生物多様性国家戦略2023-2030が、2030年のネイチャーポジティブ（自然再興）実現を目指し、陸域・海域の30％以上を保護地域等で保全する30by30目標などを掲げていることを確認。希少種の詳細な生息地点は保護上の理由から本サイトでは公開しません。', sourceName: '環境省「生物多様性国家戦略2023-2030の概要」', sourceUrl: 'https://www.env.go.jp/content/000124382.pdf' },
+  { field: '自然公園・保護区域', overview: '自然公園法に基づく国立公園・国定公園・都道府県立自然公園と保護地域を扱う分野です。', confirmed: '環境省の公式一覧で国立公園は全国35か所（2024年に日高山脈襟裳十勝国立公園が35番目として指定）、国土の約6.5％を占めるとされていることを確認。本サイトでは都道府県別自然公園面積（2025年）と、OpenStreetMap登録分の保護地域一覧を掲載しています。', sourceName: '環境省「国立公園一覧」', sourceUrl: 'https://www.env.go.jp/nature/nationalparks/list/' },
+  { field: '土壌環境', overview: '土壌・地下水汚染の調査・対策と、土壌環境基準・地下水環境基準を扱う分野です。', confirmed: '環境省の指針運用基準が、土壌環境基準と地下水環境基準に基づく調査・対策の進め方（資料等調査から詳細調査、応急対策と恒久対策）を示していることを確認。個別地点の汚染の有無は本サイトでは断定せず、都道府県等の公式発表で確認してください。', sourceName: '環境省「土壌・地下水汚染に係る調査・対策指針運用基準」', sourceUrl: 'https://www.env.go.jp/hourei/06/000019.html' },
+  { field: '廃棄物・資源循環', overview: '一般廃棄物・産業廃棄物の排出・処理・資源化と循環型社会の形成を扱う分野です。', confirmed: '環境省の令和6年度調査で、ごみ総排出量は3,811万トン、1人1日当たり839グラム、リサイクル率は19.3％、最終処分量は306万トンと公表されていることを確認。本サイトでは都道府県別ごみ総排出量・リサイクル率など（2023年度）を掲載しています。', sourceName: '環境省「一般廃棄物の排出及び処理状況等（令和6年度）について」', sourceUrl: 'https://www.env.go.jp/recycle/waste_tech/ippan/r6/data/env_press.pdf' },
+  { field: '環境政策・補助金', overview: '脱炭素・資源循環などを支援する国の補助事業と公募情報を扱う分野です。', confirmed: '環境省の二酸化炭素排出抑制対策事業費等補助金では事業ごとに執行団体が公募を行い、例えばプラスチック・金属資源の高度化設備導入事業は2026年12月15日から2027年2月15日まで公募し、導入費用の1/2を上限に補助すると公表されていることを確認。対象・補助率・期限は事業ごとに異なるため、申請前に公式の公募要領で確認してください。', sourceName: '環境省 報道発表「二酸化炭素排出抑制対策事業費等補助金の令和8年度4次公募」', sourceUrl: 'https://www.env.go.jp/press/press_05917.html' },
+  { field: '企業環境情報', overview: '事業者の環境配慮の方針・計画・取組状況などを報告する環境報告書を扱う分野です。', confirmed: '環境配慮促進法により特定事業者（国立研究開発法人・独立行政法人・国立大学法人等）は環境報告書を毎年度作成・公表することが求められ、記載事項として方針・事業内容・計画・体制・取組状況など7項目が定められていることを確認。個別企業の数値は各社の報告書で確認してください。', sourceName: '環境省「もっと知りたい環境報告書」', sourceUrl: 'https://www.env.go.jp/policy/hairyo_law/post_160.html' },
+  { field: '環境研究・イベント', overview: '環境分野の研究成果、共同研究、シンポジウムや施設公開などの催しを扱う分野です。', confirmed: '国立環境研究所が研究成果の報道発表と、地方公共団体環境研究機関との共同研究課題（2026年度分）を公式ページで公表していることを確認。イベントの日時・申込方法は変更される場合があるため、参加前に公式発表で確認してください。', sourceName: '国立環境研究所「2026年度 報道発表」', sourceUrl: 'https://www.nies.go.jp/pr/news-and-updates/press_fy2026.html' },
+  { field: '環境活動・ボランティア', overview: '国立公園の保護管理への協力など、市民参加型の環境保全活動を扱う分野です。', confirmed: '環境省のパークボランティアは、国立公園で自然解説・美化清掃・利用施設の維持修理などに自発的に協力する登録制度で、地区ごとに活動計画に沿って活動し、募集時に研修を受けることが登録要件とされていることを確認。募集の有無・時期は地区ごとに異なるため、各国立公園管理事務所の公式案内で確認してください。', sourceName: '環境省 関東地方環境事務所「日光パークボランティア募集」', sourceUrl: 'https://kanto.env.go.jp/topics_00101.html' },
+];
+
 interface SourceMeta {
   source: string;
   sourceUrl: string;
@@ -104,6 +123,7 @@ app.innerHTML = `
         <a href="#/stats">環境統計</a>
         <a href="#/stations">気象観測所</a>
         <a href="#/places">自然・保護地域</a>
+        <a href="#/fields">環境分野</a>
         <a href="#/regions">地域別</a>
         <a href="#/bookmarks">ブックマーク</a>
         <a href="#/sources">データソース</a>
@@ -227,6 +247,7 @@ async function renderHome(): Promise<void> {
       ['気象観測所を探す', '全国の観測所を都道府県・種類・名称で検索', '#/stations'],
       ['自然・保護地域を探す', '自然公園・保護地域・観測施設の一覧（登録分）', '#/places'],
       ['地域別プロファイル', '都道府県ごとの主要指標と観測所数', '#/regions'],
+      ['環境分野ガイド', '14分野の概要と公式情報で確認した内容・出典', '#/fields'],
       ['全国環境検索', '指標・観測所・保護地域を横断検索', '#/search'],
       ['データソース', '出典・取得日・利用条件・未取り込み項目', '#/sources'],
     ];
@@ -305,7 +326,7 @@ async function renderStats(params: URLSearchParams): Promise<void> {
         const card = el('article', 'card notice');
         card.append(
           el('h3', '', `${selected.name}（${selected.field}／${selected.valueType}）`),
-          el('p', '', selected.definition || '定義：公式メタ情報に記載なし（未確認）'),
+          el('p', '', selected.definition || '定義：公式メタ情報に定義文の記載なし（指標名・出典統計・単位・対象期間は本ページの表示どおり）'),
           el('p', 'meta', `単位：${selected.unit}／対象：${selected.period}／最新年：${selected.latestYear}${selected.period}／出典統計：${selected.statName}${selected.annotation ? `／注記：${selected.annotation}` : ''}`),
           el('p', 'meta', selected.national
             ? `全国値：${fmt(selected.national[1])} ${selected.unit}（${selected.national[0]}${selected.period}）`
@@ -632,12 +653,18 @@ async function renderFields(): Promise<void> {
       }
       grid.append(card);
     }
-    page.append(grid, el('h2', '', 'その他の環境分野（実データ未取り込み）'),
-      el('p', '', '次の分野は、利用条件と取得方法を確認できた公式データから順に取り込みます。現時点では数値を掲載せず、公式ページへのリンクのみとします。'));
+    page.append(grid, el('h2', '', '環境分野ガイド（公式情報で確認）'),
+      el('p', '', '各分野の概要と、公式ページで確認した内容をまとめています。数値には対象年・時点を付け、確認できていない事項は書きません。'));
     const otherGrid = el('div', 'card-grid');
-    for (const field of FIELDS) {
+    for (const guide of FIELD_GUIDES) {
       const card = el('article', 'card');
-      card.append(el('h3', '', field), el('p', '', '実データ：未取得（公式ページで確認）'));
+      card.append(
+        el('h3', '', guide.field),
+        el('p', '', `概要：${guide.overview}`),
+        el('p', '', `確認した内容：${guide.confirmed}`),
+        el('p', 'meta', `出典：${guide.sourceName}／確認日：2026-12-20／確認状態：公式情報で確認`),
+        externalLink(guide.sourceUrl, '公式ページを開く'),
+      );
       otherGrid.append(card);
     }
     page.append(otherGrid, sourceLine(stats.meta));
@@ -786,9 +813,10 @@ async function renderSources(): Promise<void> {
         url: places.meta.sourceUrl,
       },
       {
-        title: '環境省 — 公式リンクのみ（未取り込み）',
+        title: '環境省 — 分野ガイドで公式情報を確認（2026-12-20）',
         body: [
-          '大気汚染・水質の観測地点一覧や自然公園の公式一覧は、取得方法と利用条件の確認が済むまで取り込まず、公式ページへのリンクのみとします。数値は未取得として扱います。',
+          '気候変動・温室効果ガス・大気・水質・生物多様性・自然公園・廃棄物・補助金など14分野について、環境省等の公式ページで確認した内容と出典を「環境分野」ページに掲載しています。',
+          '大気汚染・水質の観測地点一覧そのものの取り込みは行わず、公式システム（そらまめくん等）へのリンクで案内します。',
           '利用条件：環境省ホームページは公共データ利用規約（第1.0版）が適用されます（出典表示が必要）。',
         ],
         url: 'https://www.env.go.jp/',
