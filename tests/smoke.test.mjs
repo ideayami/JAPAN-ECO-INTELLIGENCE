@@ -1,15 +1,73 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+
 const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-test('実測と未取得の表示がある', () => {
+const index = JSON.parse(readFileSync(new URL('../public/data/index.json', import.meta.url), 'utf8'));
+const readData = (name) => JSON.parse(readFileSync(new URL(`../public/data/${name}`, import.meta.url), 'utf8'));
+const statsChunks = index.stats.map(readData);
+const stats = { meta: statsChunks[0].meta, prefectures: statsChunks[0].prefectures, indicators: statsChunks.flatMap((c) => c.indicators) };
+const stationsChunks = index.stations.map(readData);
+const stations = { meta: stationsChunks[0].meta, stations: stationsChunks.flatMap((c) => c.stations) };
+const places = readData(index.places);
+
+test('実測・算定・推計と未公表の表示がある', () => {
   assert.match(main, /実測値/);
+  assert.match(main, /算定値/);
+  assert.match(main, /推計値/);
+  assert.match(main, /未公表/);
   assert.match(main, /未取得/);
 });
-test('公的情報源リンクがある', () => {
-  assert.match(main, /env\.go\.jp/);
-  assert.match(main, /jma\.go\.jp/);
+
+test('出典と利用条件の表示がある', () => {
+  assert.match(main, /統計ダッシュボードのAPI機能を使用しています/);
+  assert.match(main, /OpenStreetMap contributors/);
+  assert.match(main, /ODbL/);
+  assert.match(stats.meta.license, /PDL1\.0/);
+  assert.match(stations.meta.license, /公共データ利用規約/);
+  assert.match(places.meta.license, /ODbL/);
 });
+
+test('環境統計の実データが入っている', () => {
+  assert.ok(stats.indicators.length >= 30, `指標数 ${stats.indicators.length}`);
+  assert.equal(stats.prefectures.length, 47);
+  let records = 0;
+  for (const indicator of stats.indicators) {
+    assert.equal(indicator.values.length, 47, indicator.name);
+    assert.ok(indicator.unit, indicator.name);
+    assert.ok(indicator.statName, indicator.name);
+    assert.ok(indicator.latestYear >= 2019, `${indicator.name} ${indicator.latestYear}`);
+    for (const value of indicator.values) {
+      if (!value) continue;
+      records += 1;
+      assert.equal(typeof value[1], 'number', indicator.name);
+      assert.ok(value[2].length >= 1, indicator.name);
+    }
+  }
+  assert.ok(records >= 1500, `最新値レコード ${records}`);
+});
+
+test('気象観測所の実データが入っている', () => {
+  assert.ok(stations.stations.length >= 1000, `観測所 ${stations.stations.length}`);
+  const codes = new Set(stations.stations.map((s) => s[0]));
+  assert.equal(codes.size, stations.stations.length);
+  for (const station of stations.stations) {
+    assert.ok(station[1], '観測所名');
+    assert.ok(station[3].endsWith('都') || station[3].endsWith('道') || station[3].endsWith('府') || station[3].endsWith('県'), station[3]);
+    assert.ok(station[7] > 20 && station[7] < 46, `緯度 ${station[7]}`);
+    assert.ok(station[8] > 122 && station[8] < 154, `経度 ${station[8]}`);
+  }
+});
+
+test('自然・保護地域の実データが入っている', () => {
+  assert.ok(places.places.length >= 200, `件数 ${places.places.length}`);
+  for (const place of places.places) {
+    assert.ok(place[0], '名称');
+    assert.ok(place[2] > 20 && place[2] < 46, `緯度 ${place[2]}`);
+    assert.ok(place[3] > 122 && place[3] < 154, `経度 ${place[3]}`);
+  }
+});
+
 test('公開サイトにGit情報がない', () => {
   assert.doesNotMatch(main, /github/i);
 });
