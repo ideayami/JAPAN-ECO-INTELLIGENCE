@@ -28,3 +28,15 @@ body { margin:0; font-family: system-ui, -apple-system, "Hiragino Kaku Gothic Pr
 .doc-edit { line-height:1.7; margin-top:8px; }
 .inline-input { width:auto; }
 .row .input:not(.inline-input) { flex:1 1 220px; width:auto; }
+.controls { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); gap:10px; margin:16px 0; }
+.table-wrap { overflow-x:auto; background:#fff; border:1px solid var(--border); border-radius:var(--radius); margin:12px 0 20px; }
+.data-table { border-collapse:collapse; width:100%; min-width:760px; font-size:.94rem; }
+.data-table th, .data-table td { padding:10px 12px; border-bottom:1px solid var(--border); text-align:left; vertical-align:top; }
+.data-table th { background:#eef3fa; white-space:nowrap; }
+.data-table td.num { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.inline-link { color:var(--primary); }
+.spark-wrap { display:flex; align-items:flex-end; gap:8px; }
+.spark { display:flex; align-items:flex-end; gap:2px; height:34px; }
+.spark-bar { display:block; width:6px; min-height:3px; background:var(--primary); border-radius:2px 2px 0 0; opacity:.75; }
+.spark-label { color:var(--muted); font-size:.8rem; white-space:nowrap; }
+h2 { margin-top:32px; }
