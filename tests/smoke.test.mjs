@@ -114,3 +114,12 @@ test('地域詳細プロファイルとCSV保存がある', () => {
   assert.match(main, /japan-eco-intelligence-stats\.csv/);
   assert.doesNotMatch(main, /36指標/);
 });
+
+test('全国環境マップと都道府県比較がある', () => {
+  assert.match(main, /renderMap/);
+  assert.match(main, /全国環境マップ/);
+  assert.match(main, /環境の良し悪し・安全性・健康影響を示すものではありません/);
+  assert.match(main, /renderCompare/);
+  assert.match(main, /都道府県比較/);
+  assert.match(main, /japan-eco-intelligence-compare\.csv/);
+});

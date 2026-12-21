@@ -143,6 +143,8 @@ app.innerHTML = `
         <a href="#/catalog">環境データカタログ</a>
         <a href="#/fields">環境分野</a>
         <a href="#/regions">地域別</a>
+        <a href="#/map">全国環境マップ</a>
+        <a href="#/compare">都道府県比較</a>
         <a href="#/bookmarks">ブックマーク</a>
         <a href="#/sources">データソース</a>
         <a href="#/about">運用方針</a>
@@ -269,6 +271,8 @@ async function renderHome(): Promise<void> {
       ['保護地域区分を探す', '国立公園・国定公園・ラムサール条約登録湿地・ユネスコエコパークの一覧（登録分）', '#/protected'],
       ['環境データカタログ', '大気・水質・廃棄物・生物多様性などの公式オープンデータへの案内', '#/catalog'],
       ['地域別プロファイル', '都道府県ごとの主要指標と観測所数', '#/regions'],
+      ['全国環境マップ', '指標ごとの都道府県別最新値をタイルマップで表示', '#/map'],
+      ['都道府県比較', '2つの都道府県の全指標を並べて比較・CSV保存', '#/compare'],
       ['環境分野ガイド', '14分野の概要と公式情報で確認した内容・出典', '#/fields'],
       ['全国環境検索', '指標・観測所・保護地域を横断検索', '#/search'],
       ['データソース', '出典・取得日・利用条件・未取り込み項目', '#/sources'],
@@ -1188,6 +1192,187 @@ async function renderSources(): Promise<void> {
   }
 }
 
+// ---- 全国環境マップ・都道府県比較（2026-12-21追加） ----
+// 公表済みの都道府県別最新値を表示するだけで、環境の良し悪しや安全性を判定しない。
+const TILE_POS: Record<string, [number, number]> = {
+  '北海道':[13,0],'青森県':[13,1],'岩手県':[13,2],'宮城県':[13,3],'秋田県':[12,2],'山形県':[12,3],'福島県':[13,4],
+  '茨城県':[13,5],'栃木県':[12,5],'群馬県':[11,5],'埼玉県':[12,6],'千葉県':[13,6],'東京都':[12,7],'神奈川県':[12,8],
+  '新潟県':[11,4],'富山県':[10,4],'石川県':[9,4],'福井県':[9,5],'山梨県':[11,6],'長野県':[10,5],'岐阜県':[10,6],
+  '静岡県':[11,7],'愛知県':[10,7],'三重県':[10,8],'滋賀県':[9,6],'京都府':[8,6],'大阪府':[8,7],'兵庫県':[7,6],
+  '奈良県':[9,7],'和歌山県':[8,8],'鳥取県':[6,6],'島根県':[5,6],'岡山県':[6,7],'広島県':[5,7],'山口県':[4,7],
+  '徳島県':[7,9],'香川県':[7,8],'愛媛県':[6,8],'高知県':[6,9],'福岡県':[3,7],'佐賀県':[2,7],'長崎県':[2,8],
+  '熊本県':[3,8],'大分県':[4,8],'宮崎県':[4,9],'鹿児島県':[3,9],'沖縄県':[2,10],
+};
+const MAP_COLORS = ['#dbeafe', '#93c5fd', '#3b82f6', '#1d4ed8', '#172554'];
+
+async function renderMap(params: URLSearchParams): Promise<void> {
+  const page = el('section', '');
+  page.append(el('h1', '', '全国環境マップ'), notice());
+  loading(page);
+  try {
+    const stats = await loadStats();
+    const select = el('select', 'input');
+    select.setAttribute('aria-label', 'マップに表示する指標');
+    for (const ind of stats.indicators) {
+      select.append(new Option(`${ind.name}（${ind.field}／${ind.latestYear}${ind.period}）`, ind.code));
+    }
+    const requested = params.get('indicator') ?? '';
+    const fallback = stats.indicators.find((i) => i.name === '森林面積割合') ?? stats.indicators[0];
+    select.value = stats.indicators.some((i) => i.code === requested) ? requested : (fallback?.code ?? '');
+    const info = el('div', '');
+    const mapBox = el('div', 'tile-map');
+    const legend = el('div', 'row');
+    const rankingBox = el('div', '');
+
+    const draw = () => {
+      const ind = stats.indicators.find((i) => i.code === select.value) ?? fallback;
+      if (!ind) return;
+      const entries = PREFECTURES.map((pref, idx) => ({ pref, value: ind.values[idx] ?? null }));
+      const published = entries.filter((e) => e.value).map((e) => e.value?.[1] ?? 0).sort((a, b) => a - b);
+      const quantile = (q: number) => published[Math.min(published.length - 1, Math.floor(q * published.length))] ?? 0;
+      const breaks = [quantile(0.2), quantile(0.4), quantile(0.6), quantile(0.8)];
+      const colorFor = (value: number) => MAP_COLORS[breaks.filter((b) => value > b).length] ?? '#dbeafe';
+
+      info.replaceChildren(el('p', '',
+        `${ind.name}（${ind.field}／${ind.valueType}）の都道府県別最新値を、公表値の分布で5段階に色分けしたタイルマップです。色の濃さは値の大きさだけを示し、環境の良し悪し・安全性・健康影響を示すものではありません。対象年は都道府県ごとに異なる場合があります。未公表は灰色です。タイルを押すとその都道府県の詳細プロファイルを開きます。`));
+      mapBox.replaceChildren();
+      for (const { pref, value } of entries) {
+        const [x, y] = TILE_POS[pref] ?? [0, 0];
+        const tile = el('a', 'tile');
+        tile.href = `#/region?pref=${encodeURIComponent(pref)}`;
+        tile.style.gridColumn = String(x + 1);
+        tile.style.gridRow = String(y + 1);
+        tile.style.background = value ? colorFor(value[1]) : '#e5e7eb';
+        tile.style.color = value && breaks.filter((b) => value[1] > b).length >= 2 ? '#fff' : '#17202a';
+        tile.title = value ? `${pref}：${fmt(value[1])} ${ind.unit}（${value[0]}${ind.period}）` : `${pref}：未公表`;
+        tile.append(el('span', 'tile-name', pref.replace(/[都道府県]$/, '')),
+          el('span', 'tile-value', value ? fmt(value[1]) : '未公表'));
+        mapBox.append(tile);
+      }
+      legend.replaceChildren(el('span', 'meta', '小さい'));
+      MAP_COLORS.forEach((color, i) => {
+        const swatch = el('span', 'legend-swatch');
+        swatch.style.background = color;
+        const label = i === 0 ? `〜${fmt(breaks[0])}` : i === 4 ? `${fmt(breaks[3])}超` : `${fmt(breaks[i - 1])}超〜${fmt(breaks[i])}`;
+        legend.append(swatch, el('span', 'meta', label));
+      });
+      const gray = el('span', 'legend-swatch');
+      gray.style.background = '#e5e7eb';
+      legend.append(gray, el('span', 'meta', `未公表（${entries.length - published.length}都道府県）／単位：${ind.unit}`));
+
+      const ranked = entries.filter((e) => e.value)
+        .sort((a, b) => (b.value?.[1] ?? 0) - (a.value?.[1] ?? 0));
+      const { wrap, tbody } = tableWrap(['大きい順', '都道府県', '対象年', '最新値']);
+      ranked.slice(0, 10).forEach((e, i) => {
+        const row = el('tr');
+        const cell = el('td');
+        const link = el('a', 'inline-link', e.pref);
+        link.href = `#/region?pref=${encodeURIComponent(e.pref)}`;
+        cell.append(link);
+        row.append(el('td', '', `${i + 1}位`), cell,
+          el('td', '', e.value ? `${e.value[0]}${ind.period}` : '未公表'),
+          el('td', 'num', e.value ? `${fmt(e.value[1])} ${ind.unit}` : '未公表'));
+        tbody.append(row);
+      });
+      rankingBox.replaceChildren(el('h2', '', '大きい順 上位10都道府県'), wrap);
+    };
+    select.addEventListener('input', draw);
+    draw();
+    page.append(select, info, mapBox, legend, rankingBox, sourceLine(stats.meta));
+    root.replaceChildren(page);
+  } catch (error) {
+    loadError(page, error);
+  }
+}
+
+async function renderCompare(params: URLSearchParams): Promise<void> {
+  const page = el('section', '');
+  page.append(el('h1', '', '都道府県比較'), notice());
+  loading(page);
+  try {
+    const [stats, stations, protectedAreas] = await Promise.all([loadStats(), loadStations(), loadProtected()]);
+    const makeSelect = (label: string, fallback: string) => {
+      const select = el('select', 'input');
+      select.setAttribute('aria-label', label);
+      for (const pref of PREFECTURES) select.append(new Option(pref, pref));
+      select.value = PREFECTURES.includes(params.get(label) ?? '') ? (params.get(label) as string) : fallback;
+      return select;
+    };
+    const selectA = makeSelect('a', '東京都');
+    const selectB = makeSelect('b', '大阪府');
+    const controls = el('div', 'controls');
+    controls.append(selectA, selectB);
+    const summary = el('div', 'card-grid');
+    const tableBox = el('div', '');
+    const csvButton = el('button', 'button secondary', '比較結果をCSVで保存');
+    csvButton.type = 'button';
+    let csvLines: string[] = [];
+
+    const draw = () => {
+      const a = selectA.value;
+      const b = selectB.value;
+      const idxA = PREFECTURES.indexOf(a);
+      const idxB = PREFECTURES.indexOf(b);
+      summary.replaceChildren();
+      for (const [pref, idx] of [[a, idxA], [b, idxB]] as Array<[string, number]>) {
+        const card = el('article', 'card');
+        const link = el('a', 'button secondary', '詳細プロファイル');
+        link.href = `#/region?pref=${encodeURIComponent(pref)}`;
+        card.append(el('h3', '', pref),
+          el('p', '', `最新値が公表されている指標：${stats.indicators.filter((ind) => ind.values[idx]).length} / ${stats.indicators.length}指標`),
+          el('p', '', `気象観測所：${stations.stations.filter((s) => s[3] === pref).length}地点`),
+          el('p', '', `保護地域区分の登録：${protectedAreas.areas.filter((x) => x.prefectures.split('・').includes(pref)).length}件（登録分のみ）`),
+          link);
+        summary.append(card);
+      }
+      const { wrap, tbody } = tableWrap(['指標', '分野・種別', a, b, '差（A−B）', '全国値']);
+      const esc = (v: string | number) => `"${String(v).replaceAll('"', '""')}"`;
+      csvLines = [['指標', '分野', '種別', '単位', `${a}対象年`, `${a}最新値`, `${b}対象年`, `${b}最新値`, '差（A-B）', '全国値', '出典統計', '出典', '取得日', '利用条件'].map(esc).join(',')];
+      for (const ind of stats.indicators) {
+        const va = ind.values[idxA] ?? null;
+        const vb = ind.values[idxB] ?? null;
+        const diff = va && vb ? va[1] - vb[1] : null;
+        const row = el('tr');
+        const nameCell = el('td');
+        const link = el('a', 'inline-link', ind.name);
+        link.href = `#/map?indicator=${encodeURIComponent(ind.code)}`;
+        nameCell.append(link);
+        row.append(nameCell,
+          el('td', '', `${ind.field}／${ind.valueType}`),
+          el('td', 'num', va ? `${fmt(va[1])} ${ind.unit}（${va[0]}${ind.period}）` : '未公表'),
+          el('td', 'num', vb ? `${fmt(vb[1])} ${ind.unit}（${vb[0]}${ind.period}）` : '未公表'),
+          el('td', 'num', diff === null ? '—' : `${diff > 0 ? '+' : ''}${fmt(diff)} ${ind.unit}`),
+          el('td', 'num', ind.national ? `${fmt(ind.national[1])} ${ind.unit}（${ind.national[0]}${ind.period}）` : '未公表'));
+        tbody.append(row);
+        csvLines.push([ind.name, ind.field, ind.valueType, ind.unit,
+          va ? va[0] : '未公表', va ? va[1] : '未公表', vb ? vb[0] : '未公表', vb ? vb[1] : '未公表',
+          diff === null ? '' : diff, ind.national ? ind.national[1] : '未公表',
+          ind.statName, stats.meta.source, stats.meta.retrievedAt, stats.meta.license].map(esc).join(','));
+      }
+      tableBox.replaceChildren(wrap);
+    };
+    selectA.addEventListener('input', draw);
+    selectB.addEventListener('input', draw);
+    csvButton.addEventListener('click', () => {
+      const blob = new Blob(['\uFEFF' + csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'japan-eco-intelligence-compare.csv';
+      link.click();
+      URL.revokeObjectURL(url);
+    });
+    draw();
+    page.append(
+      el('p', '', '2つの都道府県の環境統計の最新値を並べて比較します。指標ごとに対象年が異なる場合があり、差は対象年がそろっていない場合も含む単純な差です。値の大小は環境の良し悪しを示すものではありません。'),
+      controls, summary, csvButton, tableBox, sourceLine(stats.meta), sourceLine(stations.meta), sourceLine(protectedAreas.meta),
+    );
+    root.replaceChildren(page);
+  } catch (error) {
+    loadError(page, error);
+  }
+}
+
 function renderAbout(): void {
   const page = el('section', '');
   page.append(el('h1', '', '運用方針'),
@@ -1214,6 +1399,8 @@ function route(): void {
   else if (path.startsWith('#/bookmarks')) renderBookmarks();
   else if (path === '#/region') void renderRegion(params);
   else if (path.startsWith('#/regions')) void renderRegions();
+  else if (path.startsWith('#/map')) void renderMap(params);
+  else if (path.startsWith('#/compare')) void renderCompare(params);
   else if (path.startsWith('#/sources')) void renderSources();
   else if (path.startsWith('#/about')) renderAbout();
   else void renderHome();
