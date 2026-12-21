@@ -123,3 +123,14 @@ test('全国環境マップと都道府県比較がある', () => {
   assert.match(main, /都道府県比較/);
   assert.match(main, /japan-eco-intelligence-compare\.csv/);
 });
+
+test('指標ランキングと観測所の近い順がある', () => {
+  assert.match(main, /renderRanking/);
+  assert.match(main, /指標ランキング（全47都道府県）/);
+  assert.match(main, /都道府県値の中央値/);
+  assert.match(main, /単純平均（人口・面積で加重しない参考値）/);
+  assert.match(main, /japan-eco-intelligence-ranking-/);
+  assert.match(main, /現在地から近い順に並べる/);
+  assert.match(main, /送信・保存しません/);
+  assert.match(main, /直線距離の概算/);
+});
