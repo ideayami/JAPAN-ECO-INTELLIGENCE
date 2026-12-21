@@ -145,6 +145,7 @@ app.innerHTML = `
         <a href="#/regions">地域別</a>
         <a href="#/map">全国環境マップ</a>
         <a href="#/compare">都道府県比較</a>
+        <a href="#/ranking">指標ランキング</a>
         <a href="#/bookmarks">ブックマーク</a>
         <a href="#/sources">データソース</a>
         <a href="#/about">運用方針</a>
@@ -273,6 +274,7 @@ async function renderHome(): Promise<void> {
       ['地域別プロファイル', '都道府県ごとの主要指標と観測所数', '#/regions'],
       ['全国環境マップ', '指標ごとの都道府県別最新値をタイルマップで表示', '#/map'],
       ['都道府県比較', '2つの都道府県の全指標を並べて比較・CSV保存', '#/compare'],
+      ['指標ランキング', '指標ごとに全47都道府県を順位表示し、中央値・単純平均とCSV保存', '#/ranking'],
       ['環境分野ガイド', '14分野の概要と公式情報で確認した内容・出典', '#/fields'],
       ['全国環境検索', '指標・観測所・保護地域を横断検索', '#/search'],
       ['データソース', '出典・取得日・利用条件・未取り込み項目', '#/sources'],
@@ -482,6 +484,43 @@ async function renderStations(params: URLSearchParams): Promise<void> {
     const more = el('button', 'button secondary', 'さらに表示');
     more.type = 'button';
     let shown = PAGE_SIZE;
+    // 現在地はブラウザ内での距離計算にだけ使い、送信・保存しない。
+    let origin: { lat: number; lon: number } | null = null;
+    const distanceKm = (lat: number, lon: number): number => {
+      if (!origin) return Number.POSITIVE_INFINITY;
+      const rad = Math.PI / 180;
+      const dLat = (lat - origin.lat) * rad;
+      const dLon = (lon - origin.lon) * rad;
+      const a = Math.sin(dLat / 2) ** 2
+        + Math.cos(origin.lat * rad) * Math.cos(lat * rad) * Math.sin(dLon / 2) ** 2;
+      return 6371 * 2 * Math.asin(Math.sqrt(a));
+    };
+    const nearButton = el('button', 'button secondary', '現在地から近い順に並べる');
+    nearButton.type = 'button';
+    const nearStatus = el('p', 'meta', '現在地はこの端末のブラウザ内での距離計算にだけ使い、送信・保存しません。距離は観測所の緯度・経度との直線距離の概算です。');
+    nearButton.addEventListener('click', () => {
+      if (!navigator.geolocation) {
+        nearStatus.textContent = 'このブラウザでは現在地を取得できません。都道府県・名称で検索してください。';
+        return;
+      }
+      nearButton.disabled = true;
+      nearStatus.textContent = '現在地を取得しています…';
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          origin = { lat: position.coords.latitude, lon: position.coords.longitude };
+          shown = PAGE_SIZE;
+          nearButton.disabled = false;
+          nearButton.textContent = '現在地から近い順（取得済み）';
+          nearStatus.textContent = '現在地から直線距離の近い順に表示しています。現在地は送信・保存していません。絞り込み条件はそのまま適用されます。';
+          draw();
+        },
+        () => {
+          nearButton.disabled = false;
+          nearStatus.textContent = '現在地を取得できませんでした（許可されなかったか、取得に失敗しました）。都道府県・名称で検索してください。';
+        },
+        { timeout: 10000 },
+      );
+    });
 
     const draw = () => {
       const q = keyword.value.trim();
@@ -491,12 +530,14 @@ async function renderStations(params: URLSearchParams): Promise<void> {
         if (q && !`${s[0]} ${s[1]} ${s[2]} ${s[3]} ${s[6]}`.includes(q)) return false;
         return true;
       });
-      count.textContent = `該当 ${rows.length.toLocaleString('ja-JP')}地点（${Math.min(shown, rows.length).toLocaleString('ja-JP')}地点を表示）`;
+      if (origin) rows.sort((a, b) => distanceKm(a[7], a[8]) - distanceKm(b[7], b[8]));
+      count.textContent = `該当 ${rows.length.toLocaleString('ja-JP')}地点（${Math.min(shown, rows.length).toLocaleString('ja-JP')}地点を表示）${origin ? '／現在地から近い順' : ''}`;
       tbody.replaceChildren();
       for (const s of rows.slice(0, shown)) {
         const row = el('tr');
         const nameCell = el('td');
-        nameCell.append(el('strong', '', s[1]), el('div', 'meta', `${s[2]}／番号 ${s[0]}`));
+        nameCell.append(el('strong', '', s[1]),
+          el('div', 'meta', `${s[2]}／番号 ${s[0]}${origin ? `／現在地から直線で約${fmt(Math.round(distanceKm(s[7], s[8]) * 10) / 10)} km` : ''}`));
         const typeInfo = STATION_TYPES[s[5]];
         const mapCell = el('td');
         mapCell.append(externalLink(`https://www.openstreetmap.org/?mlat=${s[7]}&mlon=${s[8]}#map=13/${s[7]}/${s[8]}`, '地図で見る', 'inline-link'));
@@ -527,7 +568,7 @@ async function renderStations(params: URLSearchParams): Promise<void> {
 
     page.append(
       el('p', '', `気象庁「地域気象観測所一覧」（適用日：${data.meta.appliedAt ?? '未確認'}）の全${data.stations.length.toLocaleString('ja-JP')}地点です。観測値そのものではなく観測所の所在地・種類の一覧で、四要素観測所の日照時間は推計値が提供される点にご注意ください。観測開始年月日は公式一覧の元号表記のまま掲載しています。`),
-      legend, controls, count, wrap, more,
+      legend, controls, nearButton, nearStatus, count, wrap, more,
       sourceLine(data.meta, `／適用日：${data.meta.appliedAt ?? '未確認'}`),
       el('p', 'meta', data.meta.note),
     );
@@ -1373,6 +1414,140 @@ async function renderCompare(params: URLSearchParams): Promise<void> {
   }
 }
 
+// ---- 指標ランキング（2026-12-22追加） ----
+// 公表値の順位・中央値・単純平均を表示するだけで、環境の良し悪しを判定しない。
+async function renderRanking(params: URLSearchParams): Promise<void> {
+  const page = el('section', '');
+  page.append(el('h1', '', '指標ランキング（全47都道府県）'), notice());
+  loading(page);
+  try {
+    const stats = await loadStats();
+    const controls = el('div', 'controls');
+    const select = el('select', 'input');
+    select.setAttribute('aria-label', 'ランキングを表示する指標');
+    for (const ind of stats.indicators) {
+      select.append(new Option(`${ind.name}（${ind.field}／${ind.latestYear}${ind.period}）`, ind.code));
+    }
+    const requested = params.get('indicator') ?? '';
+    const fallback = stats.indicators.find((i) => i.name === '森林面積割合') ?? stats.indicators[0];
+    select.value = stats.indicators.some((i) => i.code === requested) ? requested : (fallback?.code ?? '');
+    const orderSelect = el('select', 'input');
+    orderSelect.setAttribute('aria-label', '並び順');
+    orderSelect.append(new Option('大きい順', 'desc'), new Option('小さい順', 'asc'));
+    orderSelect.value = params.get('order') === 'asc' ? 'asc' : 'desc';
+    controls.append(select, orderSelect);
+    const summary = el('div', 'card-grid');
+    const tableBox = el('div', '');
+    const csvButton = el('button', 'button secondary', 'ランキングをCSVで保存');
+    csvButton.type = 'button';
+    let csvLines: string[] = [];
+    let csvName = 'japan-eco-intelligence-ranking.csv';
+
+    const draw = () => {
+      const ind = stats.indicators.find((i) => i.code === select.value) ?? fallback;
+      if (!ind) return;
+      const entries = PREFECTURES.map((pref, idx) => ({ pref, value: ind.values[idx] ?? null }));
+      const published = entries.filter((e) => e.value);
+      const sortedValues = published.map((e) => e.value?.[1] ?? 0).sort((a, b) => a - b);
+      const mid = Math.floor(sortedValues.length / 2);
+      const median = sortedValues.length % 2
+        ? (sortedValues[mid] ?? null)
+        : (sortedValues.length ? ((sortedValues[mid - 1] ?? 0) + (sortedValues[mid] ?? 0)) / 2 : null);
+      const mean = sortedValues.length
+        ? sortedValues.reduce((sum, v) => sum + v, 0) / sortedValues.length : null;
+      summary.replaceChildren(
+        statCard(ind.national ? `${fmt(ind.national[1])} ${ind.unit}` : '未公表',
+          `全国値${ind.national ? `（${ind.national[0]}${ind.period}）` : ''}`),
+        statCard(median === null ? '未公表' : `${fmt(median)} ${ind.unit}`,
+          `都道府県値の中央値（公表${published.length}都道府県）`),
+        statCard(mean === null ? '未公表' : `${fmt(mean)} ${ind.unit}`,
+          '都道府県値の単純平均（人口・面積で加重しない参考値）'),
+        statCard(`${published.length} / 47都道府県`, '最新値が公表されている都道府県'),
+      );
+      const dir = orderSelect.value === 'asc' ? 1 : -1;
+      const ranked = [...published].sort((a, b) => dir * ((a.value?.[1] ?? 0) - (b.value?.[1] ?? 0)));
+      const unpublished = entries.filter((e) => !e.value);
+      const { wrap, tbody } = tableWrap(['順位', '都道府県', '対象年', '最新値', '直近2時点の差', '推移（直近12時点）']);
+      const esc = (v: string | number) => `"${String(v).replaceAll('"', '""')}"`;
+      csvLines = [['順位', '並び順', '指標', '分野', '種別', '都道府県', '対象年', '対象期間', '最新値', '単位', '直近2時点の差', '全国値', '中央値', '単純平均', '出典統計', '出典', '取得日', '利用条件'].map(esc).join(',')];
+      csvName = `japan-eco-intelligence-ranking-${ind.code}.csv`;
+      let lastValue: number | null = null;
+      let lastRank = 0;
+      ranked.forEach((entry, i) => {
+        const value = entry.value;
+        if (!value) return;
+        const rank = value[1] === lastValue ? lastRank : i + 1;
+        lastValue = value[1];
+        lastRank = rank;
+        const hist = value[2];
+        let diff: number | null = null;
+        let diffText = '—';
+        if (hist.length >= 2) {
+          const last = hist[hist.length - 1];
+          const before = hist[hist.length - 2];
+          if (last && before) {
+            diff = last[1] - before[1];
+            diffText = `${diff > 0 ? '+' : ''}${fmt(diff)} ${ind.unit}（${before[0]}→${last[0]}）`;
+          }
+        }
+        const row = el('tr');
+        const cell = el('td');
+        const link = el('a', 'inline-link', entry.pref);
+        link.href = `#/region?pref=${encodeURIComponent(entry.pref)}`;
+        cell.append(link);
+        const historyCell = el('td');
+        historyCell.append(sparkline(hist));
+        row.append(el('td', '', `${rank}位`), cell,
+          el('td', '', `${value[0]}${ind.period}`),
+          el('td', 'num', `${fmt(value[1])} ${ind.unit}`),
+          el('td', 'num', diffText), historyCell);
+        tbody.append(row);
+        csvLines.push([rank, orderSelect.value === 'asc' ? '小さい順' : '大きい順', ind.name, ind.field, ind.valueType,
+          entry.pref, value[0], ind.period, value[1], ind.unit, diff === null ? '' : diff,
+          ind.national ? ind.national[1] : '未公表', median === null ? '未公表' : median,
+          mean === null ? '未公表' : mean, ind.statName, stats.meta.source, stats.meta.retrievedAt, stats.meta.license].map(esc).join(','));
+      });
+      for (const entry of unpublished) {
+        const row = el('tr');
+        const cell = el('td');
+        const link = el('a', 'inline-link', entry.pref);
+        link.href = `#/region?pref=${encodeURIComponent(entry.pref)}`;
+        cell.append(link);
+        row.append(el('td', '', '未公表'), cell, el('td', '', '未公表'),
+          el('td', 'num', '未公表'), el('td', 'num', '—'), el('td', '', '—'));
+        tbody.append(row);
+        csvLines.push(['未公表', orderSelect.value === 'asc' ? '小さい順' : '大きい順', ind.name, ind.field, ind.valueType,
+          entry.pref, '未公表', ind.period, '未公表', ind.unit, '',
+          ind.national ? ind.national[1] : '未公表', median === null ? '未公表' : median,
+          mean === null ? '未公表' : mean, ind.statName, stats.meta.source, stats.meta.retrievedAt, stats.meta.license].map(esc).join(','));
+      }
+      tableBox.replaceChildren(wrap);
+    };
+    select.addEventListener('input', draw);
+    orderSelect.addEventListener('input', draw);
+    csvButton.addEventListener('click', () => {
+      const blob = new Blob(['\uFEFF' + csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = csvName;
+      link.click();
+      URL.revokeObjectURL(url);
+    });
+    draw();
+    const mapLink = el('a', 'button secondary', '全国環境マップで見る');
+    mapLink.href = '#/map';
+    page.append(
+      el('p', '', '指標ごとに全47都道府県の最新値を順位表示します。同値の都道府県は同じ順位です。順位は公表値の大小の位置だけで、環境の良し悪し・安全性・健康影響を示すものではありません。対象年は都道府県ごとに異なる場合があり、「直近2時点の差」は推移データの最後の2時点の差で、時点の間隔は指標ごとに異なります。中央値・単純平均は公表値からこのページで計算した参考値です。'),
+      controls, summary, csvButton, mapLink, tableBox, sourceLine(stats.meta),
+      el('p', 'meta', 'このサービスは、統計ダッシュボードのAPI機能を使用していますが、サービスの内容は国によって保証されたものではありません。'),
+    );
+    root.replaceChildren(page);
+  } catch (error) {
+    loadError(page, error);
+  }
+}
+
 function renderAbout(): void {
   const page = el('section', '');
   page.append(el('h1', '', '運用方針'),
@@ -1401,6 +1576,7 @@ function route(): void {
   else if (path.startsWith('#/regions')) void renderRegions();
   else if (path.startsWith('#/map')) void renderMap(params);
   else if (path.startsWith('#/compare')) void renderCompare(params);
+  else if (path.startsWith('#/ranking')) void renderRanking(params);
   else if (path.startsWith('#/sources')) void renderSources();
   else if (path.startsWith('#/about')) renderAbout();
   else void renderHome();
