@@ -134,3 +134,13 @@ test('指標ランキングと観測所の近い順がある', () => {
   assert.match(main, /送信・保存しません/);
   assert.match(main, /直線距離の概算/);
 });
+
+test('地域環境レポート作成がある', () => {
+  assert.match(main, /renderReport/);
+  assert.match(main, /地域環境レポート作成/);
+  assert.match(main, /公表済みデータの自動集計/);
+  assert.match(main, /環境の良し悪し・汚染の有無・健康影響・災害の安全性を示すものではありません/);
+  assert.match(main, /japan-eco-intelligence-report-/);
+  assert.match(main, /レポート本文をコピー/);
+  assert.match(main, /送信・保存されません/);
+});
