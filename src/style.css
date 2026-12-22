@@ -45,3 +45,10 @@ h2 { margin-top:32px; }
 .tile-name { font-weight:700; font-size:.82rem; line-height:1.2; }
 .tile-value { font-size:.68rem; line-height:1.2; word-break:break-all; }
 .legend-swatch { display:inline-block; width:16px; height:16px; border:1px solid var(--border); border-radius:4px; vertical-align:middle; }
+.report-text { min-height:420px; line-height:1.7; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:.9rem; white-space:pre-wrap; }
+@media print {
+  .site-header, .site-footer, .no-print { display:none !important; }
+  .site-main { max-width:none; padding:0; }
+  body { background:#fff; }
+  .report-text { border:0; min-height:auto; }
+}

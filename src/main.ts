@@ -146,6 +146,7 @@ app.innerHTML = `
         <a href="#/map">全国環境マップ</a>
         <a href="#/compare">都道府県比較</a>
         <a href="#/ranking">指標ランキング</a>
+        <a href="#/report">レポート作成</a>
         <a href="#/bookmarks">ブックマーク</a>
         <a href="#/sources">データソース</a>
         <a href="#/about">運用方針</a>
@@ -275,6 +276,7 @@ async function renderHome(): Promise<void> {
       ['全国環境マップ', '指標ごとの都道府県別最新値をタイルマップで表示', '#/map'],
       ['都道府県比較', '2つの都道府県の全指標を並べて比較・CSV保存', '#/compare'],
       ['指標ランキング', '指標ごとに全47都道府県を順位表示し、中央値・単純平均とCSV保存', '#/ranking'],
+      ['地域環境レポート作成', '都道府県を選ぶと主要指標・順位・観測所・保護地域を出典付きテキストに自動集計し、コピー・保存・印刷', '#/report'],
       ['環境分野ガイド', '14分野の概要と公式情報で確認した内容・出典', '#/fields'],
       ['全国環境検索', '指標・観測所・保護地域を横断検索', '#/search'],
       ['データソース', '出典・取得日・利用条件・未取り込み項目', '#/sources'],
@@ -1066,6 +1068,7 @@ async function renderRegion(params: URLSearchParams): Promise<void> {
     const next = PREFECTURES[idx + 1];
     if (prev) { const a = el('a', 'button secondary', `← ${prev}`); a.href = `#/region?pref=${encodeURIComponent(prev)}`; navRow.append(a); }
     const listLink = el('a', 'button secondary', '地域別一覧'); listLink.href = '#/regions'; navRow.append(listLink);
+    const reportLink = el('a', 'button secondary', 'この県のレポートを作成'); reportLink.href = `#/report?pref=${encodeURIComponent(pref)}`; navRow.append(reportLink);
     if (next) { const a = el('a', 'button secondary', `${next} →`); a.href = `#/region?pref=${encodeURIComponent(next)}`; navRow.append(a); }
     page.append(navRow);
 
@@ -1548,6 +1551,168 @@ async function renderRanking(params: URLSearchParams): Promise<void> {
   }
 }
 
+
+// ---- 地域環境レポート作成（2026-12-23追加） ----
+// 公表済みデータの自動集計のみ。環境の良し悪し・汚染・健康影響・安全性は判定しない。
+async function renderReport(params: URLSearchParams): Promise<void> {
+  const page = el('section', '');
+  page.append(el('h1', '', '地域環境レポート作成'), notice());
+  loading(page);
+  try {
+    const [stats, stations, protectedAreas] = await Promise.all([loadStats(), loadStations(), loadProtected()]);
+    const keyNames = ['森林面積割合', '自然公園面積割合', '年平均気温', '降水量（年間）',
+      '温室効果ガス算定排出量（実数）', '１人１日当たりのごみ排出量', 'ごみのリサイクル率',
+      '汚水処理人口普及率', '公害苦情受付件数（人口10万人当たり）', '1人当たり最終エネルギー消費量'];
+    const keyIndicators = keyNames
+      .map((name) => stats.indicators.find((i) => i.name === name))
+      .filter((i): i is Indicator => Boolean(i));
+
+    const controls = el('div', 'controls no-print');
+    const prefSelect = el('select', 'input');
+    prefSelect.setAttribute('aria-label', 'レポートを作成する都道府県');
+    for (const pref of PREFECTURES) prefSelect.append(new Option(pref, pref));
+    const requested = params.get('pref') ?? '';
+    prefSelect.value = PREFECTURES.includes(requested) ? requested : '東京都';
+    controls.append(prefSelect);
+
+    const summary = el('div', 'card-grid');
+    const tableBox = el('div', '');
+    const textArea = el('textarea', 'input report-text');
+    textArea.readOnly = true;
+    textArea.setAttribute('aria-label', '作成されたレポート本文');
+    const status = el('p', 'meta no-print');
+    const copyButton = el('button', 'button secondary no-print', 'レポート本文をコピー');
+    copyButton.type = 'button';
+    const downloadButton = el('button', 'button secondary no-print', 'テキストファイルで保存');
+    downloadButton.type = 'button';
+    const printButton = el('button', 'button secondary no-print', '印刷する');
+    printButton.type = 'button';
+    const buttonRow = el('div', 'row no-print');
+    buttonRow.append(copyButton, downloadButton, printButton);
+
+    const medianOf = (values: number[]): number | null => {
+      if (!values.length) return null;
+      const sorted = [...values].sort((a, b) => a - b);
+      const mid = Math.floor(sorted.length / 2);
+      return sorted.length % 2 ? (sorted[mid] ?? null)
+        : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2;
+    };
+
+    const draw = () => {
+      const pref = prefSelect.value;
+      const idx = PREFECTURES.indexOf(pref);
+      const prefStations = stations.stations.filter((s) => s[3] === pref);
+      const prefAreas = protectedAreas.areas.filter((a) => a.prefectures.split('・').includes(pref));
+      const withValues = stats.indicators.filter((ind) => ind.values[idx]).length;
+      summary.replaceChildren(
+        statCard(`${withValues} / ${stats.indicators.length}指標`, `${pref}の最新値が公表されている環境統計`),
+        statCard(`${prefStations.length}地点`, `気象観測所（適用日：${stations.meta.appliedAt ?? '未確認'}）`),
+        statCard(`${prefAreas.length}件`, '保護地域区分の登録（登録分のみ・公式一覧ではありません）'),
+      );
+      const { wrap, tbody } = tableWrap(['主要指標', '対象年', `${pref}の最新値`, '全国値', '都道府県中央値', '大きい順の順位', '直近2時点の差']);
+      const lines: string[] = [
+        `${pref} 環境レポート（JAPAN ECO INTELLIGENCE）`,
+        '',
+        `公表されている環境統計：${withValues} / ${stats.indicators.length}指標`,
+        `気象観測所：${prefStations.length}地点（適用日：${stations.meta.appliedAt ?? '未確認'}）`,
+        `保護地域区分の登録：${prefAreas.length}件（登録分のみで、公式一覧ではありません）`,
+        '',
+        '【主要指標】',
+      ];
+      for (const ind of keyIndicators) {
+        const value = ind.values[idx];
+        const peers = ind.values.filter((v): v is [number, number, Array<[number, number]>] => Boolean(v));
+        const median = medianOf(peers.map((v) => v[1]));
+        let rankText = '未公表';
+        let diffText = '—';
+        if (value) {
+          const rank = peers.filter((v) => v[1] > value[1]).length + 1;
+          rankText = `${rank}位 / ${peers.length}都道府県`;
+          const hist = value[2];
+          if (hist.length >= 2) {
+            const last = hist[hist.length - 1];
+            const before = hist[hist.length - 2];
+            if (last && before) {
+              const diff = last[1] - before[1];
+              diffText = `${diff > 0 ? '+' : ''}${fmt(diff)} ${ind.unit}（${before[0]}→${last[0]}）`;
+            }
+          }
+        }
+        const row = el('tr');
+        const nameCell = el('td');
+        const link = el('a', 'inline-link', ind.name);
+        link.href = `#/stats?indicator=${encodeURIComponent(ind.code)}`;
+        nameCell.append(link, el('div', 'meta', `${ind.field}／${ind.valueType}／出典統計：${ind.statName}`));
+        row.append(nameCell,
+          el('td', '', value ? `${value[0]}${ind.period}` : '未公表'),
+          el('td', 'num', value ? `${fmt(value[1])} ${ind.unit}` : '未公表'),
+          el('td', 'num', ind.national ? `${fmt(ind.national[1])} ${ind.unit}（${ind.national[0]}${ind.period}）` : '未公表'),
+          el('td', 'num', median === null ? '未公表' : `${fmt(median)} ${ind.unit}`),
+          el('td', '', rankText),
+          el('td', 'num', diffText));
+        tbody.append(row);
+        lines.push(`・${ind.name}（${ind.valueType}）：${value ? `${fmt(value[1])} ${ind.unit}（${value[0]}${ind.period}）` : '未公表'}`
+          + `／全国値 ${ind.national ? `${fmt(ind.national[1])} ${ind.unit}（${ind.national[0]}${ind.period}）` : '未公表'}`
+          + `／都道府県中央値 ${median === null ? '未公表' : `${fmt(median)} ${ind.unit}`}`
+          + `／大きい順の順位 ${rankText}／直近2時点の差 ${diffText}／出典統計：${ind.statName}`);
+      }
+      tableBox.replaceChildren(wrap);
+      const typeCounts = Object.entries(STATION_TYPES).map(([key, info]) =>
+        `${key}（${info.label}）：${prefStations.filter((s) => s[5] === key).length}地点`).join('／');
+      lines.push('', '【気象観測所】', typeCounts, '',
+        '【保護地域区分（登録分）】',
+        ...(prefAreas.length
+          ? prefAreas.map((a) => `・${a.name}（${a.category}／指定日（登録値）：${a.inception || '未登録'}／面積（登録値）：${a.areaKm2 === null ? '未登録' : `${fmt(a.areaKm2)} km²`}）`)
+          : ['該当する登録はありません（公式一覧ではないため、実際の指定がないことを示すものではありません）。']),
+        '',
+        '【出典・利用条件】',
+        `環境統計：${stats.meta.source}（取得日：${stats.meta.retrievedAt}／利用条件：${stats.meta.license}）${stats.meta.sourceUrl}`,
+        `気象観測所：${stations.meta.source}（取得日：${stations.meta.retrievedAt}／利用条件：${stations.meta.license}）${stations.meta.sourceUrl}`,
+        `保護地域区分：${protectedAreas.meta.source}（取得日：${protectedAreas.meta.retrievedAt}／利用条件：${protectedAreas.meta.license}）${protectedAreas.meta.sourceUrl}`,
+        'このサービスは、統計ダッシュボードのAPI機能を使用していますが、サービスの内容は国によって保証されたものではありません。',
+        '',
+        '【読み方・注意】',
+        '本レポートは公表済みデータの自動集計です。指標ごとに対象年が異なります。順位は公表値の大きい順の位置だけで、環境の良し悪し・汚染の有無・健康影響・災害の安全性を示すものではありません。中央値は公表値からこのページで計算した参考値です。未公表の項目は数値を補っていません。予測値は含みません。希少種の詳細な生息地点は掲載していません。');
+      textArea.value = lines.join('\n');
+      status.textContent = `${pref}のレポートを作成しました。本文はこの端末のブラウザ内で作成され、送信・保存されません。`;
+    };
+    prefSelect.addEventListener('input', draw);
+    copyButton.addEventListener('click', () => {
+      const done = () => { status.textContent = 'レポート本文をコピーしました。'; };
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(textArea.value).then(done, () => {
+          textArea.select();
+          status.textContent = '自動コピーできませんでした。本文を選択したので、手動でコピーしてください。';
+        });
+      } else {
+        textArea.select();
+        status.textContent = '本文を選択したので、手動でコピーしてください。';
+      }
+    });
+    downloadButton.addEventListener('click', () => {
+      const blob = new Blob([textArea.value], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `japan-eco-intelligence-report-${prefSelect.value}.txt`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+    printButton.addEventListener('click', () => window.print());
+    draw();
+    page.append(
+      el('p', '', '都道府県を選ぶと、主要指標の最新値・全国値・都道府県中央値・順位・推移の差、気象観測所数、保護地域区分の登録を、出典・取得日・利用条件付きのテキストに自動集計します。作成はこの端末のブラウザ内だけで行われ、入力内容は送信・保存されません。'),
+      controls, summary, tableBox,
+      el('h2', '', 'レポート本文（コピー・保存・印刷用）'),
+      textArea, buttonRow, status,
+      sourceLine(stats.meta), sourceLine(stations.meta), sourceLine(protectedAreas.meta),
+    );
+    root.replaceChildren(page);
+  } catch (error) {
+    loadError(page, error);
+  }
+}
+
 function renderAbout(): void {
   const page = el('section', '');
   page.append(el('h1', '', '運用方針'),
@@ -1577,6 +1742,7 @@ function route(): void {
   else if (path.startsWith('#/map')) void renderMap(params);
   else if (path.startsWith('#/compare')) void renderCompare(params);
   else if (path.startsWith('#/ranking')) void renderRanking(params);
+  else if (path.startsWith('#/report')) void renderReport(params);
   else if (path.startsWith('#/sources')) void renderSources();
   else if (path.startsWith('#/about')) renderAbout();
   else void renderHome();
